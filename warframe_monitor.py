@@ -277,7 +277,7 @@ def get_new_topics(seen):
 
 def _is_major_update_title(title):
     """大型版本更新若 RSS 只回傳短摘要，不能把摘要誤當完整公告發送。"""
-    return bool(re.search(r"(?:更新|update)\\s*\\d+", title or "", re.IGNORECASE))
+    return bool(re.search(r"(?:更新|update)\s*\d+", title or "", re.IGNORECASE))
 
 
 def _process_topic(item, seen, update_seen=True):
