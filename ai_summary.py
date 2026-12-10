@@ -33,7 +33,8 @@ def _models():
     return result
 
 
-def _request(model, prompt, max_output_tokens=8192):
+def _request(model, prompt, max_output_tokens=8192, timeout=60, retry_delays=(0, 4)):
+    """呼叫 Gemini；可由特定任務縮短逾時與重試次數，其他遊戲維持原預設。"""
     key = _api_key()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload = {
@@ -41,17 +42,18 @@ def _request(model, prompt, max_output_tokens=8192):
         "generationConfig": {"temperature": 0.1, "maxOutputTokens": max_output_tokens},
     }
 
+    delays = tuple(retry_delays) or (0,)
     last_error = None
-    for attempt, wait_seconds in enumerate((0, 4), start=1):
+    for attempt, wait_seconds in enumerate(delays, start=1):
         if wait_seconds:
-            print(f"Gemini 暫時不可用，{wait_seconds} 秒後重試（第 {attempt}/2 次）...")
+            print(f"Gemini 暫時不可用，{wait_seconds} 秒後重試（第 {attempt}/{len(delays)} 次）...", flush=True)
             time.sleep(wait_seconds)
         try:
             r = requests.post(
                 url,
                 headers={"x-goog-api-key": key, "Content-Type": "application/json"},
                 json=payload,
-                timeout=60,
+                timeout=timeout,
             )
             if r.ok:
                 data = r.json()
@@ -65,7 +67,7 @@ def _request(model, prompt, max_output_tokens=8192):
 
             detail = r.text[:1200]
             last_error = RuntimeError(f"Gemini HTTP {r.status_code}: {detail}")
-            # 服務忙碌/暫時不可用時重試；其他 HTTP 錯誤直接返回，讓上層決定是否換模型。
+            # Retryable response codes are retried only when retry_delays contains another attempt.
             if r.status_code not in (429, 500, 502, 503, 504):
                 raise last_error
         except requests.RequestException as e:
@@ -74,25 +76,41 @@ def _request(model, prompt, max_output_tokens=8192):
     raise last_error or RuntimeError("Gemini 請求失敗")
 
 
-def _summarize_with_fallback(prompt, max_output_tokens=8192):
+def _summarize_with_fallback(
+    prompt,
+    max_output_tokens=8192,
+    max_models=None,
+    timeout=60,
+    retry_delays=(0, 4),
+):
+    """一般任務維持原 fallback；Warframe 可限制模型數與每次請求時間。"""
     errors = []
     models = _models()
+    if max_models is not None:
+        models = models[:max(1, int(max_models))]
+
     for index, model in enumerate(models, start=1):
         if index > 1:
-            print(f"Gemini 模型 {models[index-2]} 暫時不可用，切換到 {model}（{index}/{len(models)}）...")
+            print(f"Gemini 模型 {models[index-2]} 暫時不可用，切換到 {model}（{index}/{len(models)}）...", flush=True)
         try:
-            result, finish_reason = _request(model, prompt, max_output_tokens=max_output_tokens)
+            result, finish_reason = _request(
+                model,
+                prompt,
+                max_output_tokens=max_output_tokens,
+                timeout=timeout,
+                retry_delays=retry_delays,
+            )
             if finish_reason == "MAX_TOKENS":
                 # 輸出被輸出長度上限腰斬，內容不完整，不能當成正常結果使用。
-                print(f"Gemini {model} 輸出被 token 上限截斷（finishReason=MAX_TOKENS），視為此次嘗試失敗。")
+                print(f"Gemini {model} 輸出被 token 上限截斷（finishReason=MAX_TOKENS），視為此次嘗試失敗。", flush=True)
                 errors.append(f"{model}: 輸出被截斷（MAX_TOKENS），內容不完整")
                 continue
             if result:
-                print(f"Gemini 使用模型：{model}")
+                print(f"Gemini 使用模型：{model}", flush=True)
                 return result, model
         except Exception as e:
             errors.append(f"{model}: {e}")
-            print(f"Gemini {model} 失敗：{e}")
+            print(f"Gemini {model} 失敗：{e}", flush=True)
     raise RuntimeError("；".join(errors))
 
 def build_prompt(title, body, url, category="general"):

@@ -5,6 +5,8 @@
 """
 
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from ai_summary import _api_key, _summarize_with_fallback
 
@@ -17,11 +19,13 @@ REQUIRED_SECTIONS = [
 ]
 
 # 文章分段大小；大型改版每段獨立讀取，再彙整。
-CHUNK_SIZE_CHARS = 22000
-MULTI_PASS_THRESHOLD = 28000
-CHUNK_OUTPUT_TOKENS = 4800
-FINAL_OUTPUT_TOKENS = 8000
-SINGLE_OUTPUT_TOKENS = 6000
+CHUNK_SIZE_CHARS = 48000
+MULTI_PASS_THRESHOLD = 62000
+CHUNK_OUTPUT_TOKENS = 3000
+FINAL_OUTPUT_TOKENS = 6500
+SINGLE_OUTPUT_TOKENS = 5600
+MAX_PARALLEL_CHUNKS = 2
+GEMINI_REQUEST_TIMEOUT = 45
 
 
 def _split_long_text(text, limit):
@@ -234,68 +238,124 @@ def _repair_prompt(title, source_text, url, previous):
 """
 
 
+def _summarize_warframe_fast(prompt, max_output_tokens, max_models=2):
+    """Warframe 專用快速呼叫：最多主模型+一個備援，不做單模型二次等待。"""
+    return _summarize_with_fallback(
+        prompt,
+        max_output_tokens=max_output_tokens,
+        max_models=max_models,
+        timeout=GEMINI_REQUEST_TIMEOUT,
+        retry_delays=(0,),
+    )
+
+
+def _inventory_one_chunk(title, url, chunk, index, total):
+    started = time.monotonic()
+    print(f"盤點第 {index}/{total} 段（{len(chunk):,} 字元）開始...", flush=True)
+    prompt = build_chunk_inventory_prompt(title, url, chunk, index, total)
+    note, model_used = _summarize_warframe_fast(
+        prompt, max_output_tokens=CHUNK_OUTPUT_TOKENS, max_models=2
+    )
+    if not note or len(note.strip()) < 60:
+        raise RuntimeError(f"第 {index} 段盤點內容不足")
+    elapsed = time.monotonic() - started
+    print(
+        f"第 {index}/{total} 段盤點完成：{len(note)} 字元；模型 {model_used}；耗時 {elapsed:.1f} 秒。",
+        flush=True,
+    )
+    return index, f"【第 {index}/{total} 段盤點】\n{note}"
+
+
 def summarize_warframe(title, body, url):
     if not _api_key():
-        print("Gemini 摘要失敗：未設定 GEMINI_API_KEY")
+        print("Gemini 摘要失敗：未設定 GEMINI_API_KEY", flush=True)
         return None
 
     body = (body or "").strip()
     if not body:
-        print("Warframe 摘要失敗：官方論壇正文為空。")
+        print("Warframe 摘要失敗：官方論壇正文為空。", flush=True)
         return None
 
+    started = time.monotonic()
     try:
-        print(f"Warframe 原文長度：{len(body):,} 字元。")
+        print(f"Warframe 原文長度：{len(body):,} 字元。", flush=True)
 
         if len(body) > MULTI_PASS_THRESHOLD:
             chunks = split_source_into_chunks(body)
-            print(f"大型更新啟用分段盤點：共 {len(chunks)} 段，每段最多 {CHUNK_SIZE_CHARS:,} 字元。")
-            inventories = []
-
-            for index, chunk in enumerate(chunks, start=1):
-                print(f"盤點第 {index}/{len(chunks)} 段（{len(chunk):,} 字元）...")
-                prompt = build_chunk_inventory_prompt(title, url, chunk, index, len(chunks))
-                note, model_used = _summarize_with_fallback(
-                    prompt, max_output_tokens=CHUNK_OUTPUT_TOKENS
-                )
-                if not note or len(note.strip()) < 60:
-                    print(f"Warframe 第 {index} 段盤點未成功，暫不發送，避免漏掉內容。")
-                    return None
-                print(f"  第 {index} 段盤點完成：{len(note)} 字元（{model_used}）。")
-                inventories.append(f"【第 {index}/{len(chunks)} 段盤點】\n{note}")
-
-            source_for_final = "\n\n".join(inventories)
-            final_prompt = _build_final_from_inventory(title, source_for_final, url)
-            result, model_used = _summarize_with_fallback(
-                final_prompt, max_output_tokens=FINAL_OUTPUT_TOKENS
+            print(
+                f"大型更新啟用並行分段盤點：共 {len(chunks)} 段，"
+                f"每段最多 {CHUNK_SIZE_CHARS:,} 字元，同時處理 {MAX_PARALLEL_CHUNKS} 段。",
+                flush=True,
             )
-            print(f"Warframe 大型改版整合摘要模型：{model_used}")
+            results = {}
+
+            # Two concurrent requests reduce wall-clock time while avoiding an excessive burst.
+            with ThreadPoolExecutor(max_workers=MAX_PARALLEL_CHUNKS) as executor:
+                futures = [
+                    executor.submit(_inventory_one_chunk, title, url, chunk, index, len(chunks))
+                    for index, chunk in enumerate(chunks, start=1)
+                ]
+                for future in as_completed(futures):
+                    try:
+                        index, inventory = future.result()
+                        results[index] = inventory
+                    except Exception as error:
+                        print(f"Warframe 分段盤點失敗：{error}", flush=True)
+
+            if len(results) != len(chunks):
+                print("大型更新有分段盤點未完成，暫不發送，避免遺漏內容。", flush=True)
+                return None
+
+            source_for_final = "\n\n".join(results[index] for index in range(1, len(chunks) + 1))
+            final_prompt = _build_final_from_inventory(title, source_for_final, url)
+            print("所有分段盤點完成，開始整合最終懶人包...", flush=True)
+            result, model_used = _summarize_warframe_fast(
+                final_prompt, max_output_tokens=FINAL_OUTPUT_TOKENS, max_models=2
+            )
+            print(f"Warframe 大型改版整合摘要模型：{model_used}", flush=True)
         else:
             source_for_final = body
             prompt = build_warframe_prompt(title, body, url)
-            result, model_used = _summarize_with_fallback(
-                prompt, max_output_tokens=SINGLE_OUTPUT_TOKENS
+            result, model_used = _summarize_warframe_fast(
+                prompt, max_output_tokens=SINGLE_OUTPUT_TOKENS, max_models=2
             )
-            print(f"Warframe 摘要使用模型：{model_used}")
+            print(f"Warframe 摘要使用模型：{model_used}", flush=True)
 
         if _validate_warframe_summary(result):
-            print(f"Warframe 摘要完整性檢查通過：{len(result)} 字元。")
+            print(
+                f"Warframe 摘要完整性檢查通過：{len(result)} 字元；"
+                f"總耗時 {time.monotonic() - started:.1f} 秒。",
+                flush=True,
+            )
             return result
 
-        print("Warframe 摘要未通過完整性檢查，進行一次完整重整...")
+        print("Warframe 摘要未通過完整性檢查，進行一次快速重整...", flush=True)
         repair = _repair_prompt(title, source_for_final, url, result)
-        repaired, repair_model = _summarize_with_fallback(
-            repair, max_output_tokens=FINAL_OUTPUT_TOKENS if len(body) > MULTI_PASS_THRESHOLD else SINGLE_OUTPUT_TOKENS
+        repaired, repair_model = _summarize_warframe_fast(
+            repair,
+            max_output_tokens=FINAL_OUTPUT_TOKENS if len(body) > MULTI_PASS_THRESHOLD else SINGLE_OUTPUT_TOKENS,
+            max_models=1,
         )
-        print(f"Warframe 重整摘要模型：{repair_model}")
+        print(f"Warframe 重整摘要模型：{repair_model}", flush=True)
 
         if _validate_warframe_summary(repaired):
-            print(f"Warframe 重整後完整性檢查通過：{len(repaired)} 字元。")
+            print(
+                f"Warframe 重整後完整性檢查通過：{len(repaired)} 字元；"
+                f"總耗時 {time.monotonic() - started:.1f} 秒。",
+                flush=True,
+            )
             return repaired
 
-        print("Warframe 摘要仍未通過完整性檢查，暫不發送；保留未讀狀態供下次重試。")
+        print(
+            f"Warframe 摘要仍未通過完整性檢查，暫不發送；"
+            f"總耗時 {time.monotonic() - started:.1f} 秒。",
+            flush=True,
+        )
         return None
 
     except Exception as e:
-        print(f"Warframe 摘要失敗：{e}")
+        print(
+            f"Warframe 摘要失敗：{e}；總耗時 {time.monotonic() - started:.1f} 秒。",
+            flush=True,
+        )
         return None
