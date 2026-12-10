@@ -113,17 +113,17 @@ def extract_patch_body(url, label="官方版本更新"):
     for block in scoped:
         for tag in block.select("script, style, noscript"):
             tag.decompose()
-        block_text = block.get_text("\\n", strip=True)
+        block_text = block.get_text("\n", strip=True)
         normalized = " ".join(block_text.split())
         if block_text and normalized not in seen_blocks:
             seen_blocks.add(normalized)
             blocks.append(block_text)
 
-    text = "\\n".join(blocks).strip()
+    text = "\n".join(blocks).strip()
 
     # rich-text 節點太短時，以文章容器補足；不使用整個 body，避免導覽列與頁尾污染。
     if len(text) < 900 and article is not None:
-        article_text = article.get_text("\\n", strip=True)
+        article_text = article.get_text("\n", strip=True)
         if len(article_text) > len(text) + 200:
             text = article_text
 
