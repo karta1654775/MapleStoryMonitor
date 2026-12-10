@@ -380,6 +380,103 @@ def run_simulate():
     return _process_topic(item, load_seen(), update_seen=False)
 
 
+def parse_selected_topic_urls(raw_value):
+    """解析手動輸入的多篇 Warframe 官方論壇網址（可用換行、空白、逗號或分號分隔）。"""
+    if not raw_value:
+        return []
+
+    # Accept pasted raw URLs or Markdown link wrappers, then validate only Warframe forum topics.
+    candidates = re.findall(
+        r"https?://forums\\.warframe\\.com/topic/\\d+-[^\\s,;<>]+",
+        raw_value,
+        flags=re.IGNORECASE,
+    )
+    if not candidates:
+        candidates = re.split(r"[\\s,;]+", raw_value.strip())
+
+    urls = []
+    seen_urls = set()
+    for candidate in candidates:
+        candidate = candidate.strip().strip("<>[](){}'\\"")
+        if not candidate:
+            continue
+
+        url = normalize_url(candidate)
+        parsed = urlsplit(url)
+        if parsed.netloc.lower() != "forums.warframe.com":
+            print(f"[INVALID] 不是 Warframe 官方論壇網址，略過：{candidate}")
+            continue
+        if not re.search(r"/topic/\\d+-", parsed.path):
+            print(f"[INVALID] 無法辨識論壇 Topic 網址，略過：{candidate}")
+            continue
+        if url not in seen_urls:
+            urls.append(url)
+            seen_urls.add(url)
+
+    return urls
+
+
+def run_selected_topics(raw_value):
+    """依使用者指定順序強制發送多篇公告；不因 seen 記錄而跳過。"""
+    urls = parse_selected_topic_urls(raw_value)
+    if not urls:
+        print(
+            "沒有可發送的指定公告。請在 GitHub Actions 的「指定公告網址」欄位貼上"
+            "一篇或多篇 https://forums.warframe.com/topic/... 網址。"
+        )
+        raise SystemExit(2)
+
+    print(f"\\n=== 手動指定公告模式：收到 {len(urls)} 篇，依輸入順序發送 ===")
+    seen = load_seen()
+    success = 0
+    failed = 0
+
+    for index, url in enumerate(urls, start=1):
+        print(f"\\n[{index}/{len(urls)}] 指定公告：{url}")
+        item = {"title": "", "url": url, "content": ""}
+
+        try:
+            # RSS can supply the article title/body while the canonical forum topic URL
+            # remains the primary source and the link shown in Discord.
+            try:
+                response = SESSION.get(RSS_URL, timeout=35)
+                response.raise_for_status()
+                feed = feedparser.parse(response.content)
+                for entry in feed.entries:
+                    entry_url = normalize_url(entry.get("link", ""))
+                    if entry_url != url:
+                        continue
+                    item["title"] = str(entry.get("title", "")).strip()
+                    content_blocks = entry.get("content") or []
+                    raw_content = (
+                        str(content_blocks[0].get("value", "") or "")
+                        if content_blocks else ""
+                    )
+                    if not raw_content:
+                        raw_content = str(
+                            entry.get("description", "") or entry.get("summary", "") or ""
+                        )
+                    item["content"] = clean_html(raw_content)
+                    break
+            except Exception as rss_error:
+                print(f"  指定網址 RSS 對照失敗，改由論壇文章頁擷取：{rss_error}")
+
+            # Explicit manual selection intentionally bypasses the seen check.
+            # A successful delivery is added to seen to prevent later scheduled duplicates.
+            if _process_topic(item, seen, update_seen=True):
+                success += 1
+            else:
+                failed += 1
+
+        except Exception as error:
+            print(f"  指定公告處理失敗：{error}")
+            failed += 1
+
+    print(f"\\n手動指定發送結果：成功 {success}/{len(urls)} 篇，失敗 {failed} 篇。")
+    if failed:
+        raise SystemExit(1)
+
+
 def run_replay_file(path=DEFAULT_REPLAY_FILE):
     """逐篇補發 queue 中的官方主題；成功一篇就同步更新 seen 與 queue。"""
     queue_path = Path(path)
@@ -463,6 +560,11 @@ def run_replay_file(path=DEFAULT_REPLAY_FILE):
 
 
 def main():
+    if "--send-selected" in sys.argv:
+        raw_value = os.getenv("WARFRAME_SELECTED_TOPICS", "")
+        run_selected_topics(raw_value)
+        return
+
     if "--replay-file" in sys.argv:
         try:
             path = sys.argv[sys.argv.index("--replay-file") + 1]
@@ -485,7 +587,7 @@ def main():
         run_simulate()
         return
 
-    print("請使用 --scan-once 正常掃描，--send-pending 補發所有未讀公告，--simulate 測試最新一篇，或 --replay-file 指定補發清單。")
+    print("請使用 --scan-once 正常掃描、--send-pending 補發未讀公告、--simulate 測試最新一篇、--send-selected 發送指定多篇，或 --replay-file 依清單補發。")
 
 
 if __name__ == "__main__":
