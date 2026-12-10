@@ -18,11 +18,11 @@ from discord_sender import send_discord
 
 
 BASE_URL = "https://forums.warframe.com"
-RSS_URL = os.getenv("WARFRAME_RSS_URL", "").strip() or (
-    "https://forums.warframe.com/forum/3-pc-update-notes.xml/"
-)
 FORUM_LISTING_URL = os.getenv("WARFRAME_FORUM_LISTING_URL", "").strip() or (
-    "https://forums.warframe.com/forum/3-pc-update-notes/"
+    "https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/"
+)
+RSS_URL = os.getenv("WARFRAME_RSS_URL", "").strip() or (
+    "https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/.xml"
 )
 SEEN_FILE = "warframe_seen.json"
 DEFAULT_REPLAY_FILE = "warframe_replay.json"
@@ -34,7 +34,7 @@ HEADERS = {
         "(KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36"
     ),
     "Accept-Language": "en-US,en;q=0.9,zh-TW;q=0.8",
-    "Referer": "https://www.warframe.com/",
+    "Referer": FORUM_LISTING_URL,
 }
 
 
@@ -44,7 +44,11 @@ def normalize_url(url):
     absolute = urljoin(BASE_URL, str(url).strip())
     parts = urlsplit(absolute)
     # Remove tracking/query fragments while preserving the canonical forum topic path.
-    path = parts.path.rstrip("/") + "/"
+    topic_match = re.search(r"(/topic/\\d+-[^/?#]+)", parts.path)
+    if topic_match:
+        path = topic_match.group(1).rstrip("/") + "/"
+    else:
+        path = parts.path.rstrip("/") + "/"
     return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
 
 
@@ -94,7 +98,7 @@ def _topic_title_from_soup(soup, fallback=""):
             value = node.get("content", "")
         else:
             value = node.get_text(" ", strip=True)
-        value = re.sub(r"\\s+[-|]\\s+Warframe Forums.*$", "", value).strip()
+        value = re.sub(r"\s+[-|]\s+Warframe Forums.*$", "", value).strip()
         if value:
             return value
     return fallback
@@ -195,7 +199,7 @@ def get_forum_listing_topics():
 
     for anchor in soup.select('a[href*="/topic/"]'):
         href = anchor.get("href", "")
-        if not re.search(r"/topic/\\d+-", href):
+        if not re.search(r"/topic/\d+-", href):
             continue
         url = normalize_url(href)
         title = anchor.get_text(" ", strip=True)
@@ -221,12 +225,18 @@ def get_new_topics(seen):
         raw_xml = response.text
         feed = feedparser.parse(raw_xml)
         if getattr(feed, "bozo", False):
-            print(f"RSS 解析警告：{feed.bozo_exception}")
+            print(f"RSS 解析警告（仍會保留已解析項目）：{feed.bozo_exception}")
+        print(f"繁中 PC 更新日誌 RSS：解析到 {len(feed.entries)} 篇。")
 
         for entry in feed.entries:
             url = normalize_url(entry.get("link", ""))
             title = str(entry.get("title", "")).strip()
-            raw_content = str(entry.get("description", "") or entry.get("summary", "") or "")
+            raw_content = ""
+            content_blocks = entry.get("content") or []
+            if content_blocks:
+                raw_content = str(content_blocks[0].get("value", "") or "")
+            if not raw_content:
+                raw_content = str(entry.get("description", "") or entry.get("summary", "") or "")
             if url and title:
                 by_url[url] = {
                     "title": title,
