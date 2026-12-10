@@ -329,20 +329,23 @@ def run_once():
 
 
 def run_simulate():
-    """只抓最新一篇做測試，不修改 seen。"""
-    print("\n=== 模擬模式：抓取最新一篇更新日誌（不修改 seen.json） ===")
+    """從指定的繁中 PC 更新日誌 RSS 取得最新一篇，送出測試但不修改 seen。"""
+    print("\\n=== 模擬模式：以繁中「更新日誌（PC）」RSS 最新一篇測試（不修改 seen.json） ===")
+
     try:
-        topics = get_forum_listing_topics()
-    except Exception as e:
-        print(f"官方列表讀取失敗，改試 RSS：{e}")
+        # get_new_topics returns oldest -> newest; the final item is the latest.
         topics = get_new_topics(set())
+    except Exception as error:
+        print(f"繁中論壇 RSS/列表讀取失敗：{error}")
+        topics = []
 
     if not topics:
-        print("找不到任何更新日誌。")
+        print("繁中論壇沒有抓到可測試的更新日誌。")
         return False
 
-    item = topics[0]
-    print(f"[SIMULATE] {item['title']}\n{item['url']}")
+    item = topics[-1]
+    print(f"[SIMULATE] {item['title']}\\n{item['url']}")
+    print(f"RSS 內文長度：{len(item.get('content', '') or '')} 字元。")
     return _process_topic(item, load_seen(), update_seen=False)
 
 
