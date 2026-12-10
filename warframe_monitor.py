@@ -432,7 +432,8 @@ def run_once():
             print(f"達到單輪上限 {MAX_NEW_PER_RUN} 篇，本輪結束。")
             break
         try:
-            official_url = _official_patch_notes_url_for_topic(url)
+            topic_url = item.get("url", "")
+            official_url = _official_patch_notes_url_for_topic(topic_url)
             if official_url:
                 print(f"  已配對官方更新日誌：{official_url}")
             if _process_topic(
@@ -612,7 +613,9 @@ def run_replay_file(path=DEFAULT_REPLAY_FILE):
                     official_title, official_body = extract_official_patch_notes(source_url)
                     title = title or official_title
                     body = official_body
-                    send_url = source_url
+                    # Use the requested Traditional Chinese forum topic as the visible Discord link.
+                    # source_url is only the canonical official full-text source for extraction.
+                    send_url = str(item.get("send_url") or forum_url)
                 elif not body:
                     # Only use this for forum-only announcements. A 403 will be retained for retry.
                     title, body = extract_topic(forum_url)
