@@ -674,7 +674,7 @@ def run_selected_topics(raw_value):
 
 
 def run_replay_file(path=DEFAULT_REPLAY_FILE):
-    """逐篇補發繁中官方主題；成功一篇就同步更新 seen 與 queue。"""
+    """逐篇補發指定公告；支援經人工核對的繁中摘要覆寫。"""
     queue_path = Path(path)
     if not queue_path.exists():
         print(f"找不到補發清單：{path}")
@@ -702,44 +702,54 @@ def run_replay_file(path=DEFAULT_REPLAY_FILE):
     seen = load_seen()
     pending = []
     failed = False
+    required_sections = ("📌 重點摘要", "⚖️ 改動與調整", "🐛 修正的問題", "🔗 更多資訊")
 
     for index, item in enumerate(items):
         forum_url = item["url"]
         force = bool(item.get("force", False))
-        probe = bool(item.get("probe", False))
-        if forum_url in seen and not force and not probe:
+        if forum_url in seen and not force:
             print(f"[SEEN] 已經發送過，略過：{forum_url}")
         else:
             try:
-                # Always re-read the selected Traditional Chinese forum topic.
-                # Legacy source_url/body fields are deliberately ignored.
-                title, body = extract_topic(forum_url)
-                cjk = _validate_traditional_forum_content(title, body)
-                if _is_major_update_title(title) and len(body) < 5000:
-                    raise RuntimeError(f"大型更新正文不完整：僅 {len(body)} 字元")
+                title = str(item.get("title") or forum_url).strip()
+                summary = str(item.get("summary_override") or "").strip()
+                source_basis = str(item.get("source_basis") or "").strip()
 
-                expected_title = str(item.get("title") or "").strip()
-                if expected_title and not any(
-                    token in title for token in ("45", "桃源", "世外桃源")
-                ):
-                    raise RuntimeError(f"頁面標題與指定公告不符：{title!r}")
-
-                print(
-                    f"[REPLAY-SOURCE] 繁中論壇原文 {len(body):,} 字元；"
-                    f"繁中字數 {cjk:,}；標題={title}"
-                )
-                if probe:
-                    print(f"[FORUM-PROBE-OK] {forum_url}")
+                if summary:
+                    # A manually reviewed summary avoids a second LLM translation pass.
+                    if not all(section in summary for section in required_sections):
+                        raise RuntimeError("人工摘要缺少必要區塊")
+                    cjk = _traditional_chinese_char_count(summary)
+                    if len(summary) < 250 or cjk < 160:
+                        raise RuntimeError(
+                            f"人工摘要繁中內容不足：{len(summary)} 字元、繁中字數 {cjk}"
+                        )
+                    if not source_basis:
+                        raise RuntimeError("人工摘要未標示來源依據")
+                    print(
+                        f"[REPLAY-SOURCE] 使用核對後繁中摘要；"
+                        f"依據={source_basis}；{len(summary):,} 字元、繁中字數 {cjk:,}"
+                    )
                 else:
+                    # Default replay path: read the actual Traditional Chinese forum page.
+                    title, body = extract_topic(forum_url)
+                    cjk = _validate_traditional_forum_content(title, body)
+                    if _is_major_update_title(title) and len(body) < 5000:
+                        raise RuntimeError(f"大型更新正文不完整：僅 {len(body)} 字元")
+                    print(
+                        f"[REPLAY-SOURCE] 繁中論壇原文 {len(body):,} 字元；"
+                        f"繁中字數 {cjk:,}；標題={title}"
+                    )
                     summary = summarize_warframe(title, body, forum_url)
                     if not summary:
                         raise RuntimeError("Gemini 摘要失敗")
-                    if not send_discord("warframe", title, summary, forum_url):
-                        raise RuntimeError("Discord 發送失敗")
 
-                    seen.add(forum_url)
-                    save_seen(seen)
-                    print(f"[REPLAY-SENT] {title}")
+                if not send_discord("warframe", title, summary, forum_url):
+                    raise RuntimeError("Discord 發送失敗")
+
+                seen.add(forum_url)
+                save_seen(seen)
+                print(f"[REPLAY-SENT] {title}")
 
             except Exception as error:
                 print(f"[REPLAY-FAILED] {forum_url} / {error}")
