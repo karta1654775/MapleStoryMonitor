@@ -1,4 +1,15 @@
 {
-  "purpose": "Completed one-time replay; all three notices were confirmed sent to Discord.",
-  "items": []
+  "purpose": "User-requested one-time delivery: Warframe Update 45 and Hotfix 45.0.1. Keep each item queued until extraction, summary validation, and all Discord messages succeed.",
+  "items": [
+    {
+      "url": "https://forums.warframe.com/topic/1534662-%E3%80%8A%E4%B8%96%E5%A4%96%E6%A1%83%E6%BA%90%E3%80%8B%E2%94%80%E2%94%80%E6%9B%B4%E6%96%B0-45/",
+      "title": "《世外桃源》──更新 45",
+      "source_url": "https://www.warframe.com/en/patch-notes/pc/45-0-0"
+    },
+    {
+      "url": "https://forums.warframe.com/topic/1535663-%E3%80%8A%E4%B8%96%E5%A4%96%E6%A1%83%E6%BA%90%E3%80%8B%E2%94%80%E2%94%80%E7%86%B1%E4%BF%AE-4501/",
+      "title": "《世外桃源》──熱修 45.0.1",
+      "source_url": "https://www.warframe.com/en/patch-notes/pc/45-0-1"
+    }
+  ]
 }
