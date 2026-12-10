@@ -4,7 +4,7 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit, unquote
 
 import requests
 from bs4 import BeautifulSoup
@@ -280,44 +280,126 @@ def _is_major_update_title(title):
     return bool(re.search(r"(?:更新|update)\s*\d+", title or "", re.IGNORECASE))
 
 
-def _process_topic(item, seen, update_seen=True):
+# 手動指定時，若論壇被 GitHub Actions 的 IP 阻擋，可改抓 Warframe 官方更新日誌全文。
+# 這兩筆對應目前使用者指定的 Update 45 與 Hotfix 45.0.1。
+OFFICIAL_PATCH_NOTES_BY_TOPIC_ID = {
+    "1534662": "https://www.warframe.com/en/patch-notes/pc/45-0-0",
+    "1535663": "https://www.warframe.com/en/patch-notes/pc/45-0-1",
+}
+
+
+def _official_patch_notes_url_for_topic(topic_url):
+    """依論壇 Topic ID 或標題中的版本號，找出官方網站 PC 更新日誌。"""
+    path = unquote(urlsplit(topic_url).path)
+    topic_match = re.search(r"/topic/(\\d+)-([^/]+)", path, re.IGNORECASE)
+    if not topic_match:
+        return ""
+
+    topic_id, slug = topic_match.groups()
+    if topic_id in OFFICIAL_PATCH_NOTES_BY_TOPIC_ID:
+        return OFFICIAL_PATCH_NOTES_BY_TOPIC_ID[topic_id]
+
+    # 支援標題中含明確分隔符的版本，例如 Hotfix 44.1.4。
+    hotfix_match = re.search(
+        r"(?:熱修|hotfix)[^\\d]*(\\d+(?:[.-]\\d+){1,3})",
+        slug,
+        re.IGNORECASE,
+    )
+    if hotfix_match:
+        version_parts = re.split(r"[.-]", hotfix_match.group(1))
+        return "https://www.warframe.com/en/patch-notes/pc/" + "-".join(version_parts)
+
+    # 論壇部分舊連結會把版本壓成數字，例如 4501 = 45.0.1。
+    compact_match = re.search(
+        r"(?:熱修|hotfix)[^\\d]*(\\d{4,5})(?:$|[^\\d])",
+        slug,
+        re.IGNORECASE,
+    )
+    if compact_match:
+        digits = compact_match.group(1)
+        version_parts = [digits[:2], *list(digits[2:])]
+        return "https://www.warframe.com/en/patch-notes/pc/" + "-".join(version_parts)
+
+    update_match = re.search(
+        r"(?:更新|update)[^\\d]*(\\d+(?:[.-]\\d+){0,2})",
+        slug,
+        re.IGNORECASE,
+    )
+    if update_match:
+        version_parts = re.split(r"[.-]", update_match.group(1))
+        while len(version_parts) < 3:
+            version_parts.append("0")
+        return "https://www.warframe.com/en/patch-notes/pc/" + "-".join(version_parts[:3])
+
+    return ""
+
+
+def _process_topic(item, seen, update_seen=True, official_fallback_url=""):
     url = normalize_url(item.get("url", ""))
     title = item.get("title", "") or url
     body = item.get("content", "")
 
-    if not body or len(body) < 80:
+    if official_fallback_url:
+        # When an official patch-note page is known, prefer it over a possibly truncated RSS excerpt.
         try:
-            page_title, page_body = extract_topic(url)
-            if page_title:
-                title = page_title
-            if len(page_body) > len(body):
+            print(f"  論壇來源可能受限，改讀官方更新日誌：{official_fallback_url}")
+            official_title, official_body = extract_official_patch_notes(official_fallback_url)
+            if official_title and (not item.get("title") or title == url):
+                title = official_title
+            body = official_body
+            print(f"  官方網站全文擷取成功：{len(body):,} 字元。")
+        except Exception as official_error:
+            print(f"  官方網站備援讀取失敗：{official_error}")
+            # Do not send a partial RSS excerpt when the selected note has a known official page.
+            body = ""
+            try:
+                page_title, page_body = extract_topic(url)
+                if page_title:
+                    title = page_title
                 body = page_body
-        except Exception as error:
-            print(f"  RSS 正文不足，論壇主題頁擷取也失敗：{error}")
+            except Exception as forum_error:
+                print(f"  論壇主題頁擷取也失敗：{forum_error}")
+    else:
+        if not body or len(body) < 80:
+            try:
+                page_title, page_body = extract_topic(url)
+                if page_title:
+                    title = page_title
+                if len(page_body) > len(body):
+                    body = page_body
+            except Exception as error:
+                print(f"  RSS 正文不足，論壇主題頁擷取也失敗：{error}")
 
-    # For major version updates, a short RSS excerpt is not safe to summarize as the full patch.
-    if _is_major_update_title(title) and len(body) < 5000:
-        try:
-            page_title, page_body = extract_topic(url)
-            if page_title:
-                title = page_title
-            if len(page_body) > len(body):
-                body = page_body
-        except Exception as error:
-            print(f"  大型更新全文擷取失敗：{error}")
+        # For major version updates, a short RSS excerpt is not safe to summarize as the full patch.
+        if _is_major_update_title(title) and len(body) < 5000:
+            try:
+                page_title, page_body = extract_topic(url)
+                if page_title:
+                    title = page_title
+                if len(page_body) > len(body):
+                    body = page_body
+            except Exception as error:
+                print(f"  大型更新全文擷取失敗：{error}")
 
-        if len(body) < 5000:
-            print(
-                f"  大型版本更新正文只有 {len(body)} 字元，可能是 RSS 節錄；"
-                "為避免漏掉改版內容，本篇暫不發送、不標記已讀。"
-            )
-            return False
+            if len(body) < 5000:
+                print(
+                    f"  大型版本更新正文只有 {len(body)} 字元，可能是 RSS 節錄；"
+                    "為避免漏掉改版內容，本篇暫不發送、不標記已讀。"
+                )
+                return False
 
     if not body or len(body) < 80:
         print(f"  正文不足，跳過且不標記已讀：{url}")
         return False
 
-    print(f"  官方繁中論壇正文：{len(body):,} 字元。")
+    if _is_major_update_title(title) and len(body) < 5000:
+        print(
+            f"  大型版本更新正文只有 {len(body)} 字元；"
+            "為避免漏掉改版內容，本篇暫不發送、不標記已讀。"
+        )
+        return False
+
+    print(f"  公告正文：{len(body):,} 字元。")
     print(f"處理：{title}")
     summary = summarize_warframe(title, body, url)
     if not summary:
@@ -350,7 +432,15 @@ def run_once():
             print(f"達到單輪上限 {MAX_NEW_PER_RUN} 篇，本輪結束。")
             break
         try:
-            if _process_topic(item, seen, update_seen=True):
+            official_url = _official_patch_notes_url_for_topic(url)
+            if official_url:
+                print(f"  已配對官方更新日誌：{official_url}")
+            if _process_topic(
+                item,
+                seen,
+                update_seen=True,
+                official_fallback_url=official_url,
+            ):
                 success += 1
         except Exception as e:
             print(f"  處理失敗：{item.get('url')} / {e}")
