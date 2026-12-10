@@ -71,18 +71,18 @@ def clean_html(html_text):
     for tag in soup(["style", "script", "meta", "noscript"]):
         tag.decompose()
     for br in soup.find_all("br"):
-        br.replace_with("\\n")
+        br.replace_with("\n")
     for a in soup.find_all("a", href=True):
         label = a.get_text(" ", strip=True)
         href = a["href"]
         a.replace_with(f"{label} ({href})" if label else href)
     for li in soup.find_all("li"):
-        li.insert_before("\\n- ")
+        li.insert_before("\n- ")
     for tag in soup.find_all(["p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol"]):
-        tag.insert_before("\\n")
-        tag.insert_after("\\n")
-    lines = [line.strip() for line in soup.get_text("\\n").splitlines() if line.strip()]
-    return "\\n".join(lines)
+        tag.insert_before("\n")
+        tag.insert_after("\n")
+    lines = [line.strip() for line in soup.get_text("\n").splitlines() if line.strip()]
+    return "\n".join(lines)
 
 
 def _topic_title_from_soup(soup, fallback=""):
@@ -276,7 +276,7 @@ def run_once():
 
 def run_simulate():
     """只抓最新一篇做測試，不修改 seen。"""
-    print("\\n=== 模擬模式：抓取最新一篇更新日誌（不修改 seen.json） ===")
+    print("\n=== 模擬模式：抓取最新一篇更新日誌（不修改 seen.json） ===")
     try:
         topics = get_forum_listing_topics()
     except Exception as e:
@@ -288,7 +288,7 @@ def run_simulate():
         return False
 
     item = topics[0]
-    print(f"[SIMULATE] {item['title']}\\n{item['url']}")
+    print(f"[SIMULATE] {item['title']}\n{item['url']}")
     return _process_topic(item, load_seen(), update_seen=False)
 
 
@@ -301,7 +301,13 @@ def run_replay_file(path=DEFAULT_REPLAY_FILE):
 
     try:
         data = json.loads(queue_path.read_text(encoding="utf-8"))
-        urls = [normalize_url(x) for x in data.get("urls", []) if x]
+        urls = []
+        url_seen = set()
+        for value in data.get("urls", []):
+            url = normalize_url(value)
+            if url and url not in url_seen:
+                urls.append(url)
+                url_seen.add(url)
     except Exception as e:
         print(f"補發清單格式錯誤：{e}")
         return False
@@ -310,33 +316,33 @@ def run_replay_file(path=DEFAULT_REPLAY_FILE):
     pending = []
     failed = False
 
-    for url in urls:
+    for index, url in enumerate(urls):
         if url in seen:
             print(f"[SEEN] 已經發送過，略過：{url}")
-            continue
+        else:
+            try:
+                title, body = extract_topic(url)
+                if not body or len(body) < 80:
+                    raise RuntimeError("官方貼文正文抓取為空或長度不足")
+                summary = summarize_warframe(title, body, url)
+                if not summary:
+                    raise RuntimeError("Gemini 摘要失敗")
+                if not send_discord("warframe", title, summary, url):
+                    raise RuntimeError("Discord 發送失敗")
 
-        try:
-            title, body = extract_topic(url)
-            if not body or len(body) < 80:
-                raise RuntimeError("官方貼文正文抓取為空或長度不足")
-            summary = summarize_warframe(title, body, url)
-            if not summary:
-                raise RuntimeError("Gemini 摘要失敗")
-            if not send_discord("warframe", title, summary, url):
-                raise RuntimeError("Discord 發送失敗")
+                seen.add(url)
+                save_seen(seen)
+                print(f"[REPLAY-SENT] {title}")
 
-            seen.add(url)
-            save_seen(seen)
-            print(f"[REPLAY-SENT] {title}")
+            except Exception as e:
+                print(f"[REPLAY-FAILED] {url} / {e}")
+                pending.append(url)
+                failed = True
 
-        except Exception as e:
-            print(f"[REPLAY-FAILED] {url} / {e}")
-            pending.append(url)
-            failed = True
-
-        # Persist the remaining queue after every item, so a retry never duplicates successes.
+        # 每處理一篇就寫回佇列：成功/已讀會移除，失敗則保留供下次重試。
+        remaining = pending + urls[index + 1:]
         queue_path.write_text(
-            json.dumps({"urls": pending + urls[urls.index(url) + 1:]}, ensure_ascii=False, indent=2),
+            json.dumps({"urls": remaining}, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
 
