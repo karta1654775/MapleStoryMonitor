@@ -18,6 +18,10 @@ on:
   push:
     paths:
       - "warframe_replay.json"
+      - "warframe_monitor.py"
+      - "warframe_summary.py"
+      - "discord_sender.py"
+      - ".github/workflows/warframe_monitor.yml"
 
   schedule:
     - cron: "*/15 * * * *"
@@ -59,6 +63,9 @@ jobs:
 
       - name: 安裝 Python 套件
         run: python -m pip install -r requirements.txt
+
+      - name: 檢查 Python 語法
+        run: python -m compileall -q .
 
       - name: 檢查必要 Secrets
         shell: bash
