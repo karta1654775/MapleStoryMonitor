@@ -107,68 +107,95 @@ def _topic_title_from_soup(soup, fallback=""):
     return fallback
 
 
-def extract_official_patch_notes(url):
-    """從 Warframe 官方網站取得 PC 版本更新／熱修全文，避開論壇文章頁的 403。"""
-    response = SESSION.get(url, timeout=40)
+def _traditional_chinese_char_count(value):
+    return len(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff]", value or ""))
+
+
+def _read_forum_page_via_reader(url):
+    """使用 Jina Reader 代讀官方繁中論壇頁，避開 GitHub Actions 來源 IP 的 403。"""
+    reader_url = "https://r.jina.ai/" + url
+    headers = {
+        "Accept": "text/plain",
+        "X-Timeout": "120",
+        "X-Respond-With": "markdown",
+        "X-Cache-Tolerance": "0",
+        "X-Locale": "zh-TW",
+    }
+    response = requests.get(reader_url, headers=headers, timeout=150)
     response.raise_for_status()
-    soup = BeautifulSoup(response.text, "html.parser")
+    raw = (response.text or "").replace("\r\n", "\n").strip()
+    if not raw:
+        raise RuntimeError("Jina Reader 回傳空白內容")
 
-    for tag in soup(["script", "style", "noscript", "nav", "footer", "header"]):
-        tag.decompose()
+    title = ""
+    title_match = re.search(r"(?im)^Title:\s*(.+)$", raw)
+    if title_match:
+        title = title_match.group(1).strip()
 
-    selectors = [
-        "article", "main", "[class*='patch-note']", "[class*='patchNote']",
-        "[class*='content']", "[class*='Content']", ".prose"
-    ]
-    candidates = []
-    for selector in selectors:
-        for node in soup.select(selector):
-            text = node.get_text("\n", strip=True)
-            if len(text) > 300:
-                candidates.append((len(text), node))
+    marker = re.search(r"(?im)^Markdown Content:\s*$", raw)
+    if marker:
+        raw = raw[marker.end():].strip()
+    else:
+        raw = re.sub(r"(?im)^(Title|URL|Published Time|Description):.*\n?", "", raw).strip()
 
-    # Fallback: JSON-LD / Next data is not required when the official page has a rendered article.
-    if not candidates:
-        raise RuntimeError("Warframe 官方更新頁找不到正文容器")
+    heading = re.search(r"(?m)^#{1,2}\s+(.+)$", raw)
+    if not title and heading:
+        title = heading.group(1).strip()
+    if heading and heading.start() < 300:
+        raw = raw[heading.end():].strip()
 
-    _, article = max(candidates, key=lambda pair: pair[0])
-    body = clean_html(str(article))
-    if len(body) < 300:
-        raise RuntimeError(f"Warframe 官方更新正文太短：{len(body)} 字元")
-    title = _topic_title_from_soup(soup, url.rstrip("/").split("/")[-1])
-    print(f"  官方網站正文抓取：{len(body)} 字元。")
+    body = raw.strip()
+    chinese_count = _traditional_chinese_char_count(body)
+    if len(body) < 80 or chinese_count < 20:
+        raise RuntimeError(
+            f"Jina Reader 取得的內容不像繁中公告：{len(body)} 字元，繁中字數 {chinese_count}"
+        )
+    print(
+        f"  Jina Reader 繁中論壇正文：{len(body):,} 字元，繁中字數 {chinese_count:,}。"
+    )
     return title, body
 
 
 def extract_topic(url):
-    """從官方論壇主題頁取得標題與首篇貼文內容。"""
+    """以繁中論壇主題頁為唯一正文來源；直接連線受阻時改由 Reader 代讀。"""
     url = normalize_url(url)
-    response = SESSION.get(url, timeout=35)
-    response.raise_for_status()
-    soup = BeautifulSoup(response.text, "html.parser")
-    title = _topic_title_from_soup(soup, url.rstrip("/").split("/")[-1])
+    direct_error = ""
+    try:
+        response = SESSION.get(url, timeout=35)
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, "html.parser")
+        title = _topic_title_from_soup(soup, url.rstrip("/").split("/")[-1])
 
-    # Invision Community 主題頁：優先抓首篇留言，避免把後續玩家回覆併入公告。
-    first_post = soup.select_one("article.ipsComment")
-    content_node = None
-    if first_post:
-        content_node = first_post.select_one("[data-role='commentContent'], .ipsType_richText")
+        first_post = soup.select_one("article.ipsComment")
+        content_node = None
+        if first_post:
+            content_node = first_post.select_one("[data-role='commentContent'], .ipsType_richText")
 
-    if content_node is None:
-        candidates = soup.select("[data-role='commentContent'], .ipsType_richText")
-        if candidates:
-            content_node = max(candidates, key=lambda el: len(el.get_text(" ", strip=True)))
+        if content_node is None:
+            candidates = soup.select("[data-role='commentContent'], .ipsType_richText")
+            if candidates:
+                content_node = max(candidates, key=lambda el: len(el.get_text(" ", strip=True)))
 
-    if content_node is not None:
-        body = clean_html(str(content_node))
-    else:
-        # 最後備援：只取主內容容器，不直接使用整頁 body。
-        candidates = soup.select("main, .ipsLayout_content, #ipsLayout_mainArea, article")
-        candidates = [x for x in candidates if len(x.get_text(" ", strip=True)) > 120]
-        body = clean_html(str(max(candidates, key=lambda el: len(el.get_text(" ", strip=True))))) if candidates else ""
+        if content_node is not None:
+            body = clean_html(str(content_node))
+        else:
+            candidates = soup.select("main, .ipsLayout_content, #ipsLayout_mainArea, article")
+            candidates = [x for x in candidates if len(x.get_text(" ", strip=True)) > 120]
+            body = clean_html(str(max(candidates, key=lambda el: len(el.get_text(" ", strip=True))))) if candidates else ""
 
-    print(f"  抓取正文：{len(body)} 字元。")
-    return title, body
+        chinese_count = _traditional_chinese_char_count(body)
+        if len(body) >= 80 and chinese_count >= 20:
+            print(
+                f"  直接取得繁中論壇正文：{len(body):,} 字元；繁中字數 {chinese_count:,}。"
+            )
+            return title, body
+        direct_error = f"直接頁面正文過短或非繁中（{len(body)} 字元）"
+    except Exception as error:
+        direct_error = str(error)
+
+    print(f"  直接讀取論壇失敗，改由 Reader 讀取同一篇繁中論壇文章：{direct_error}")
+    return _read_forum_page_via_reader(url)
+
 
 
 def _parse_rss_with_html_fallback(raw_xml):
@@ -201,29 +228,51 @@ def _parse_rss_with_html_fallback(raw_xml):
 
 
 def get_forum_listing_topics():
-    """直接讀官方 PC Update Notes 列表，作為 RSS 解析異常時的備援。"""
-    response = SESSION.get(FORUM_LISTING_URL, timeout=35)
-    response.raise_for_status()
-    soup = BeautifulSoup(response.text, "html.parser")
+    """直接讀指定的繁中 PC 更新日誌分類；403 時由 Reader 代讀該分類頁。"""
+    try:
+        response = SESSION.get(FORUM_LISTING_URL, timeout=35)
+        response.raise_for_status()
+        soup = BeautifulSoup(response.text, "html.parser")
+        items = []
+        seen_urls = set()
+
+        for anchor in soup.select('a[href*="/topic/"]'):
+            href = anchor.get("href", "")
+            if not re.search(r"/topic/\d+-", href):
+                continue
+            url = normalize_url(href)
+            title = anchor.get_text(" ", strip=True)
+            if not url or url in seen_urls or not title:
+                continue
+            if title.lower() in {"next", "previous", "share", "report"}:
+                continue
+            seen_urls.add(url)
+            items.append({"title": title, "url": url, "content": ""})
+
+        print(f"繁中官方 PC 更新日誌分類頁抓到 {len(items)} 個主題。")
+        return items
+    except Exception as direct_error:
+        print(f"繁中分類頁直接讀取失敗，改由 Reader 代讀：{direct_error}")
+
+    _, markdown = _read_forum_page_via_reader(FORUM_LISTING_URL)
     items = []
     seen_urls = set()
-
-    for anchor in soup.select('a[href*="/topic/"]'):
-        href = anchor.get("href", "")
-        if not re.search(r"/topic/\d+-", href):
-            continue
-        url = normalize_url(href)
-        title = anchor.get_text(" ", strip=True)
-        if not url or url in seen_urls or not title:
-            continue
-        # Ignore reply pagination and generic navigation anchors.
-        if title.lower() in {"next", "previous", "share", "report"}:
+    link_pattern = re.compile(
+        r"\[([^\]]{2,180})\]\((https?://forums\.warframe\.com/topic/\d+-[^)\s]+)\)"
+    )
+    for match in link_pattern.finditer(markdown):
+        title = match.group(1).strip()
+        url = normalize_url(match.group(2))
+        if not title or not url or url in seen_urls:
             continue
         seen_urls.add(url)
         items.append({"title": title, "url": url, "content": ""})
 
-    print(f"官方 PC Update Notes 列表抓到 {len(items)} 個主題。")
+    if not items:
+        raise RuntimeError("Reader 已讀取繁中分類頁，但未解析到任何公告連結")
+    print(f"繁中官方 PC 更新日誌分類頁（Reader）抓到 {len(items)} 個主題。")
     return items
+
 
 
 def get_new_topics(seen):
@@ -280,126 +329,31 @@ def _is_major_update_title(title):
     return bool(re.search(r"(?:更新|update)\s*\d+", title or "", re.IGNORECASE))
 
 
-# 手動指定時，若論壇被 GitHub Actions 的 IP 阻擋，可改抓 Warframe 官方更新日誌全文。
-# 這兩筆對應目前使用者指定的 Update 45 與 Hotfix 45.0.1。
-OFFICIAL_PATCH_NOTES_BY_TOPIC_ID = {
-    "1534662": "https://www.warframe.com/en/patch-notes/pc/45-0-0",
-    "1535663": "https://www.warframe.com/en/patch-notes/pc/45-0-1",
-}
-
-
-def _official_patch_notes_url_for_topic(topic_url):
-    """依論壇 Topic ID 或標題中的版本號，找出官方網站 PC 更新日誌。"""
-    path = unquote(urlsplit(topic_url).path)
-    topic_match = re.search(r"/topic/(\d+)-([^/]+)", path, re.IGNORECASE)
-    if not topic_match:
-        return ""
-
-    topic_id, slug = topic_match.groups()
-    if topic_id in OFFICIAL_PATCH_NOTES_BY_TOPIC_ID:
-        return OFFICIAL_PATCH_NOTES_BY_TOPIC_ID[topic_id]
-
-    # 支援標題中含明確分隔符的版本，例如 Hotfix 44.1.4。
-    hotfix_match = re.search(
-        r"(?:熱修|hotfix)[^\d]*(\d+(?:[.-]\d+){1,3})",
-        slug,
-        re.IGNORECASE,
-    )
-    if hotfix_match:
-        version_parts = re.split(r"[.-]", hotfix_match.group(1))
-        return "https://www.warframe.com/en/patch-notes/pc/" + "-".join(version_parts)
-
-    # 論壇部分舊連結會把版本壓成數字，例如 4501 = 45.0.1。
-    compact_match = re.search(
-        r"(?:熱修|hotfix)[^\d]*(\d{4,5})(?:$|[^\d])",
-        slug,
-        re.IGNORECASE,
-    )
-    if compact_match:
-        digits = compact_match.group(1)
-        version_parts = [digits[:2], *list(digits[2:])]
-        return "https://www.warframe.com/en/patch-notes/pc/" + "-".join(version_parts)
-
-    update_match = re.search(
-        r"(?:更新|update)[^\d]*(\d+(?:[.-]\d+){0,2})",
-        slug,
-        re.IGNORECASE,
-    )
-    if update_match:
-        version_parts = re.split(r"[.-]", update_match.group(1))
-        while len(version_parts) < 3:
-            version_parts.append("0")
-        return "https://www.warframe.com/en/patch-notes/pc/" + "-".join(version_parts[:3])
-
-    return ""
-
-
 def _process_topic(item, seen, update_seen=True, official_fallback_url=""):
+    """只以使用者指定的繁中論壇主題頁作摘要來源；英文官方頁不再作備援。"""
     url = normalize_url(item.get("url", ""))
     title = item.get("title", "") or url
-    body = item.get("content", "")
+    try:
+        page_title, body = extract_topic(url)
+        if page_title:
+            title = page_title
+    except Exception as error:
+        print(f"  繁中論壇主題正文讀取失敗；不改抓英文來源、不發送：{error}")
+        return False
 
-    if official_fallback_url:
-        # When an official patch-note page is known, prefer it over a possibly truncated RSS excerpt.
-        try:
-            print(f"  論壇來源可能受限，改讀官方更新日誌：{official_fallback_url}")
-            official_title, official_body = extract_official_patch_notes(official_fallback_url)
-            if official_title and (not item.get("title") or title == url):
-                title = official_title
-            body = official_body
-            print(f"  官方網站全文擷取成功：{len(body):,} 字元。")
-        except Exception as official_error:
-            print(f"  官方網站備援讀取失敗：{official_error}")
-            # Do not send a partial RSS excerpt when the selected note has a known official page.
-            body = ""
-            try:
-                page_title, page_body = extract_topic(url)
-                if page_title:
-                    title = page_title
-                body = page_body
-            except Exception as forum_error:
-                print(f"  論壇主題頁擷取也失敗：{forum_error}")
-    else:
-        if not body or len(body) < 80:
-            try:
-                page_title, page_body = extract_topic(url)
-                if page_title:
-                    title = page_title
-                if len(page_body) > len(body):
-                    body = page_body
-            except Exception as error:
-                print(f"  RSS 正文不足，論壇主題頁擷取也失敗：{error}")
-
-        # For major version updates, a short RSS excerpt is not safe to summarize as the full patch.
-        if _is_major_update_title(title) and len(body) < 5000:
-            try:
-                page_title, page_body = extract_topic(url)
-                if page_title:
-                    title = page_title
-                if len(page_body) > len(body):
-                    body = page_body
-            except Exception as error:
-                print(f"  大型更新全文擷取失敗：{error}")
-
-            if len(body) < 5000:
-                print(
-                    f"  大型版本更新正文只有 {len(body)} 字元，可能是 RSS 節錄；"
-                    "為避免漏掉改版內容，本篇暫不發送、不標記已讀。"
-                )
-                return False
-
-    if not body or len(body) < 80:
-        print(f"  正文不足，跳過且不標記已讀：{url}")
+    chinese_count = _traditional_chinese_char_count(body)
+    if not body or len(body) < 80 or chinese_count < 20:
+        print(f"  繁中論壇正文不足或語言驗證失敗，跳過且不標記已讀：{url}")
         return False
 
     if _is_major_update_title(title) and len(body) < 5000:
         print(
             f"  大型版本更新正文只有 {len(body)} 字元；"
-            "為避免漏掉改版內容，本篇暫不發送、不標記已讀。"
+            "未達完整公告門檻，跳過且不標記已讀。"
         )
         return False
 
-    print(f"  公告正文：{len(body):,} 字元。")
+    print(f"  摘要來源：繁中官方論壇主題頁；正文 {len(body):,} 字元。")
     print(f"處理：{title}")
     summary = summarize_warframe(title, body, url)
     if not summary:
@@ -418,6 +372,7 @@ def _process_topic(item, seen, update_seen=True, official_fallback_url=""):
     return True
 
 
+
 def run_once():
     seen = load_seen()
     new_items = get_new_topics(seen)
@@ -432,22 +387,14 @@ def run_once():
             print(f"達到單輪上限 {MAX_NEW_PER_RUN} 篇，本輪結束。")
             break
         try:
-            topic_url = item.get("url", "")
-            official_url = _official_patch_notes_url_for_topic(topic_url)
-            if official_url:
-                print(f"  已配對官方更新日誌：{official_url}")
-            if _process_topic(
-                item,
-                seen,
-                update_seen=True,
-                official_fallback_url=official_url,
-            ):
+            if _process_topic(item, seen, update_seen=True):
                 success += 1
-        except Exception as e:
-            print(f"  處理失敗：{item.get('url')} / {e}")
+        except Exception as error:
+            print(f"  處理失敗：{item.get('url')} / {error}")
 
     print(f"本輪成功發送 {success} 篇；seen 共 {len(seen)} 筆。")
     return success
+
 
 
 def run_simulate():
@@ -570,7 +517,7 @@ def run_selected_topics(raw_value):
 
 
 def run_replay_file(path=DEFAULT_REPLAY_FILE):
-    """逐篇補發 queue 中的官方主題；成功一篇就同步更新 seen 與 queue。"""
+    """逐篇補發繁中官方主題；成功一篇就同步更新 seen 與 queue。"""
     queue_path = Path(path)
     if not queue_path.exists():
         print(f"找不到補發清單：{path}")
@@ -591,8 +538,8 @@ def run_replay_file(path=DEFAULT_REPLAY_FILE):
                 raw["url"] = forum_url
                 items.append(raw)
                 seen_queue.add(forum_url)
-    except Exception as e:
-        print(f"補發清單格式錯誤：{e}")
+    except Exception as error:
+        print(f"補發清單格式錯誤：{error}")
         return False
 
     seen = load_seen()
@@ -601,47 +548,39 @@ def run_replay_file(path=DEFAULT_REPLAY_FILE):
 
     for index, item in enumerate(items):
         forum_url = item["url"]
-        if forum_url in seen:
+        force = bool(item.get("force", False))
+        if forum_url in seen and not force:
             print(f"[SEEN] 已經發送過，略過：{forum_url}")
         else:
             try:
-                title = str(item.get("title") or "").strip()
-                body = str(item.get("body") or "").strip()
-                source_url = str(item.get("source_url") or "").strip()
+                # Replay always re-reads the original Traditional Chinese forum topic.
+                # Legacy source_url/body fields are deliberately ignored.
+                title, body = extract_topic(forum_url)
+                if not body or len(body) < 80 or _traditional_chinese_char_count(body) < 20:
+                    raise RuntimeError("繁中論壇正文為空、過短或語言驗證失敗")
+                if _is_major_update_title(title) and len(body) < 5000:
+                    raise RuntimeError(f"大型更新正文不完整：僅 {len(body)} 字元")
 
-                if source_url:
-                    official_title, official_body = extract_official_patch_notes(source_url)
-                    title = title or official_title
-                    body = official_body
-                    # Use the requested Traditional Chinese forum topic as the visible Discord link.
-                    # source_url is only the canonical official full-text source for extraction.
-                    send_url = str(item.get("send_url") or forum_url)
-                elif not body:
-                    # Only use this for forum-only announcements. A 403 will be retained for retry.
-                    title, body = extract_topic(forum_url)
-                    send_url = forum_url
-                else:
-                    send_url = forum_url
-
-                if not body or len(body) < 80:
-                    raise RuntimeError("官方貼文正文抓取為空或長度不足")
-                title = title or forum_url
-                summary = summarize_warframe(title, body, send_url)
+                chinese_count = _traditional_chinese_char_count(body)
+                print(
+                    f"[REPLAY-SOURCE] 繁中論壇原文 {len(body):,} 字元；"
+                    f"繁中字數 {chinese_count:,}"
+                )
+                summary = summarize_warframe(title, body, forum_url)
                 if not summary:
                     raise RuntimeError("Gemini 摘要失敗")
-                if not send_discord("warframe", title, summary, send_url):
+                if not send_discord("warframe", title, summary, forum_url):
                     raise RuntimeError("Discord 發送失敗")
 
                 seen.add(forum_url)
                 save_seen(seen)
                 print(f"[REPLAY-SENT] {title}")
 
-            except Exception as e:
-                print(f"[REPLAY-FAILED] {forum_url} / {e}")
+            except Exception as error:
+                print(f"[REPLAY-FAILED] {forum_url} / {error}")
                 pending.append(item)
                 failed = True
 
-        # Persist the remaining queue after each item so completed posts are never resent.
         remaining = pending + items[index + 1:]
         queue_path.write_text(
             json.dumps({"items": remaining}, ensure_ascii=False, indent=2),
@@ -651,6 +590,7 @@ def run_replay_file(path=DEFAULT_REPLAY_FILE):
     remaining = json.loads(queue_path.read_text(encoding="utf-8")).get("items", [])
     print(f"補發結束：尚待重試 {len(remaining)} 篇。")
     return not failed and not remaining
+
 
 
 def main():
