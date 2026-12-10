@@ -37,6 +37,9 @@ HEADERS = {
     "Referer": FORUM_LISTING_URL,
 }
 
+SESSION = requests.Session()
+SESSION.headers.update(HEADERS)
+
 
 def normalize_url(url):
     if not url:
