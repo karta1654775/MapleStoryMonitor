@@ -12,7 +12,12 @@ on:
           - normal
           - simulate
           - send-pending
+          - send-selected
           - replay-file
+      topic_urls:
+        description: "指定要發送的官方論壇公告網址；可一次貼上多篇，以換行、空白、逗號或分號分隔"
+        required: false
+        type: string
 
   # 新增 warframe_replay.json 時自動執行一次補發；Seen/一般程式更新不會觸發。
   push:
@@ -47,6 +52,7 @@ jobs:
       WARFRAME_FORUM_LISTING_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/
       WARFRAME_MAX_NEW_PER_RUN: "10"
       RUN_MODE: ${{ github.event_name == 'push' && 'replay-file' || inputs.mode || 'normal' }}
+      WARFRAME_SELECTED_TOPICS: ${{ inputs.topic_urls }}
 
     steps:
       - name: 取得程式碼
@@ -84,6 +90,10 @@ jobs:
             send-pending)
               echo "=== 補發所有未讀公告（不是只抓最新一篇）==="
               python warframe_monitor.py --send-pending
+              ;;
+            send-selected)
+              echo "=== 依手動輸入網址逐篇發送 Warframe 公告 ==="
+              python warframe_monitor.py --send-selected
               ;;
             replay-file)
               echo "=== 依 warframe_replay.json 逐篇補發指定公告 ==="
