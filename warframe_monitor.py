@@ -44,7 +44,7 @@ def normalize_url(url):
     absolute = urljoin(BASE_URL, str(url).strip())
     parts = urlsplit(absolute)
     # Remove tracking/query fragments while preserving the canonical forum topic path.
-    topic_match = re.search(r"(/topic/\\d+-[^/?#]+)", parts.path)
+    topic_match = re.search(r"(/topic/\d+-[^/?#]+)", parts.path)
     if topic_match:
         path = topic_match.group(1).rstrip("/") + "/"
     else:
@@ -175,10 +175,18 @@ def _parse_rss_with_html_fallback(raw_xml):
     for node in soup.find_all("item"):
         title_node = node.find("title")
         link_node = node.find("link")
-        description_node = node.find("description") or node.find("content:encoded")
+        encoded_node = next(
+            (tag for tag in node.find_all() if tag.name in ("encoded", "content:encoded")),
+            None,
+        )
+        description_node = node.find("description")
         title = title_node.get_text(" ", strip=True) if title_node else ""
         link = link_node.get_text(" ", strip=True) if link_node else ""
-        description = description_node.get_text(" ", strip=True) if description_node else ""
+        description = ""
+        if encoded_node:
+            description = encoded_node.decode_contents()
+        elif description_node:
+            description = description_node.decode_contents()
         link = normalize_url(link)
         if link and title:
             items.append({
