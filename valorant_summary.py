@@ -18,7 +18,7 @@ REQUIRED_SECTIONS = [
 VALORANT_OUTPUT_TOKENS = 4800
 MAX_SOURCE_CHARS = 100000
 MAX_ENGLISH_WEAPON_REFERENCE = 6000
-MIN_SUMMARY_CHARS = 1100
+MIN_SUMMARY_CHARS = 180
 
 
 def _english_ref(text):
@@ -58,7 +58,7 @@ def build_valorant_prompt(title, body, url, english_weapon_reference=""):
 **只能輸出以下 7 個區塊，不能少任何一個；第一行必須是「📌 本次重點」。**
 
 📌 本次重點
-- 5～7 點，只列本版本最值得先知道的重大內容。
+- 依公告實際資訊量整理 1～7 點，只列本版本真正重要的內容。短篇公告不必湊到 5 點。
 
 🖥️ 介面／系統
 - 整理 UI、Home/Lobby、結算、進度、收藏、設定、通知及其他系統變更。
@@ -89,7 +89,7 @@ def build_valorant_prompt(title, body, url, english_weapon_reference=""):
 - 沒有相關更新就寫「- 本次沒有相關更新。」
 
 【長度與完整度】
-- 目標約 1800～3500 個中文字；資訊很多時可以超過，但不要重複。
+- 長度依原文資訊量調整。短篇公告可以很精簡；大型版本再完整展開，不要為了達到字數而灌水。
 - 每區通常 1～6 個第一層條列；不要為了湊數新增無意義句子。
 - 「📌 本次重點」是總覽，其他六區提供具體內容，不要整段重複。
 - 不要只輸出前 3 個重點就結束。**七個標題與內容全部寫完才能結束。**
@@ -107,14 +107,18 @@ def _section_bullets(summary, heading):
     return [line.strip() for line in part.splitlines() if line.strip().startswith("-")]
 
 
-def _validate_valorant_summary(summary):
+def _validate_valorant_summary(summary, source_length=0):
     if not summary:
         return False
-    # 標題允許少量格式差異，只要七個區塊都存在即可。
+    # 七個區塊仍需全部存在；短公告可以在沒有內容的區塊明確標示「沒有相關更新」。
     if not all(h in summary for h in REQUIRED_SECTIONS):
         return False
-    if len(summary) < MIN_SUMMARY_CHARS:
+
+    # 依原文長度調整最低輸出長度，避免短公告因字數不足被誤判為截斷。
+    dynamic_minimum = max(150, min(MIN_SUMMARY_CHARS, int(max(source_length, 600) * 0.22)))
+    if len(summary) < dynamic_minimum:
         return False
+
     forbidden = [
         "二次檢查", "區塊 1", "區塊 2", "區塊 3", "區塊 4",
         "上一版輸出", "工作筆記", "格式檢查結果", "覆蓋清單"
@@ -127,8 +131,10 @@ def _validate_valorant_summary(summary):
         if not _section_bullets(summary, heading):
             return False
 
-    # 本次重點至少 5 點；這仍能擋住「只產生前三項就結束」的半成品。
-    if len(_section_bullets(summary, "📌 本次重點")) < 5:
+    # 短公告不再強制五點；只有原文足夠長時，才提高重點數門檻。
+    main_bullets = len(_section_bullets(summary, "📌 本次重點"))
+    expected_main_bullets = 1 if source_length < 1200 else (3 if source_length < 5000 else 5)
+    if main_bullets < expected_main_bullets:
         return False
     return True
 
@@ -150,7 +156,7 @@ def _repair_prompt(title, body, url, previous, english_weapon_reference=""):
 
 【你必須輸出的七個區塊】
 📌 本次重點
-- 5～7 點重大內容。
+- 依原文資訊量列出 1～7 點重大內容；短篇公告不必湊到 5 點。
 
 🖥️ 介面／系統
 - 有內容就整理；沒有就寫「- 本次沒有相關更新。」
@@ -174,7 +180,7 @@ def _repair_prompt(title, body, url, previous, english_weapon_reference=""):
 - 七個區塊一個都不能少。
 - 不要只寫前三個重點。
 - 不要輸出分析、工作筆記或結語。
-- 目標約 1800～3500 個中文字，完整比冗長重要。
+- 長度依原文資訊量調整，完整比冗長重要；短篇公告不得為了湊字數而重複。
 - 只根據官方公告原文，不新增原文沒有的資料。
 
 上一版摘要（只用來判斷遺漏，不可當作資料來源）：
@@ -193,7 +199,7 @@ def summarize_valorant(title, body, url, english_weapon_reference=""):
             prompt, max_output_tokens=VALORANT_OUTPUT_TOKENS
         )
         print(f"VALORANT 摘要使用模型：{model_used}")
-        if _validate_valorant_summary(result):
+        if _validate_valorant_summary(result, source_length=len(body)):
             return result
 
         print("VALORANT 摘要不完整，改用較精簡的完整重整...")
@@ -202,7 +208,7 @@ def summarize_valorant(title, body, url, english_weapon_reference=""):
             max_output_tokens=VALORANT_OUTPUT_TOKENS,
         )
         print(f"VALORANT 重整摘要使用模型：{repair_model}")
-        if _validate_valorant_summary(repaired):
+        if _validate_valorant_summary(repaired, source_length=len(body)):
             return repaired
 
         # 最後一次不再要求超長輸出，改成只保證七區 + 重要資訊，降低再次半截輸出的機率。
@@ -217,7 +223,7 @@ def summarize_valorant(title, body, url, english_weapon_reference=""):
             max_output_tokens=4000,
         )
         print(f"VALORANT 最後摘要使用模型：{final_model}")
-        if _validate_valorant_summary(final):
+        if _validate_valorant_summary(final, source_length=len(body)):
             return final
 
         print("VALORANT 無法產生完整懶人包，暫不發送，避免把截斷內容送到 Discord。")
