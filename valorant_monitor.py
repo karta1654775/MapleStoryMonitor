@@ -101,15 +101,33 @@ def extract_patch_body(url, label="官方版本更新"):
         print(f"  找不到 {label} rich-text-html 正文容器。")
         return ""
 
-    # Riot 頁面可能在相關文章也出現相同 data-testid；取文字量最大的正文容器。
-    best = max(candidates, key=lambda el: len(el.get_text("\n", strip=True)))
+    # Riot 有時會把正文拆成數個 rich-text-html 區塊。
+    # 舊版只取最大區塊，可能只拿到開頭幾百字；現在合併主文章中的所有區塊。
+    article = soup.find("article")
+    scoped = article.select(ARTICLE_CONTENT_SELECTOR) if article else candidates
+    if not scoped:
+        scoped = candidates
 
-    # 移除可能混入正文的腳本／樣式／分享元件文字。
-    for tag in best.select("script, style, noscript"):
-        tag.decompose()
+    blocks = []
+    seen_blocks = set()
+    for block in scoped:
+        for tag in block.select("script, style, noscript"):
+            tag.decompose()
+        block_text = block.get_text("\\n", strip=True)
+        normalized = " ".join(block_text.split())
+        if block_text and normalized not in seen_blocks:
+            seen_blocks.add(normalized)
+            blocks.append(block_text)
 
-    text = best.get_text("\n", strip=True)
-    print(f"  抓到{label}正文：{len(text)} 字元。")
+    text = "\\n".join(blocks).strip()
+
+    # rich-text 節點太短時，以文章容器補足；不使用整個 body，避免導覽列與頁尾污染。
+    if len(text) < 900 and article is not None:
+        article_text = article.get_text("\\n", strip=True)
+        if len(article_text) > len(text) + 200:
+            text = article_text
+
+    print(f"  抓到{label}正文：{len(text)} 字元（合併 {len(blocks)} 個正文區塊）。")
     return text
 
 
