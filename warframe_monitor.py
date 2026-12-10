@@ -111,90 +111,145 @@ def _traditional_chinese_char_count(value):
     return len(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff]", value or ""))
 
 
-def _read_forum_page_via_reader(url):
-    """使用 Jina Reader 代讀官方繁中論壇頁，避開 GitHub Actions 來源 IP 的 403。"""
-    reader_url = "https://r.jina.ai/" + url
-    headers = {
-        "Accept": "text/plain",
-        "X-Timeout": "120",
-        "X-Respond-With": "markdown",
-        "X-Cache-Tolerance": "0",
-        "X-Locale": "zh-TW",
-    }
-    response = requests.get(reader_url, headers=headers, timeout=150)
-    response.raise_for_status()
-    raw = (response.text or "").replace("\r\n", "\n").strip()
-    if not raw:
-        raise RuntimeError("Jina Reader 回傳空白內容")
+def _is_forum_challenge_page(title, body):
+    sample = f"{title or ''}\n{(body or '')[:1200]}".lower()
+    markers = (
+        "請稍候", "请稍候", "please wait", "just a moment",
+        "checking your browser", "verify you are human",
+        "enable javascript", "javascript is disabled", "cloudflare",
+    )
+    return any(marker in sample for marker in markers)
 
+
+def _validate_traditional_forum_content(title, body, min_chars=350, min_cjk=80):
+    body = (body or "").strip()
+    cjk = _traditional_chinese_char_count(body)
+    if _is_forum_challenge_page(title, body):
+        raise RuntimeError(f"偵測到防護／等待頁，不是公告正文；標題={title!r}，正文={len(body)} 字元")
+    if len(body) < min_chars or cjk < min_cjk:
+        raise RuntimeError(
+            f"繁中論壇正文未達門檻：{len(body)} 字元、繁中字數 {cjk}"
+        )
+    return cjk
+
+
+def _parse_topic_html(url, html):
+    soup = BeautifulSoup(html, "html.parser")
+    title = _topic_title_from_soup(soup, url.rstrip("/").split("/")[-1])
+    first_post = soup.select_one("article.ipsComment")
+    content_node = None
+    if first_post:
+        content_node = first_post.select_one("[data-role='commentContent'], .ipsType_richText")
+    if content_node is None:
+        candidates = soup.select("[data-role='commentContent'], .ipsType_richText")
+        if candidates:
+            content_node = max(candidates, key=lambda el: len(el.get_text(" ", strip=True)))
+    if content_node is not None:
+        body = clean_html(str(content_node))
+    else:
+        candidates = soup.select("main, .ipsLayout_content, #ipsLayout_mainArea, article")
+        candidates = [x for x in candidates if len(x.get_text(" ", strip=True)) > 120]
+        body = clean_html(str(max(candidates, key=lambda el: len(el.get_text(" ", strip=True))))) if candidates else ""
+    return title, body
+
+
+def _reader_text_to_title_body(raw):
+    raw = (raw or "").replace("\r\n", "\n").strip()
+    if not raw:
+        raise RuntimeError("Reader 回傳空白內容")
     title = ""
     title_match = re.search(r"(?im)^Title:\s*(.+)$", raw)
     if title_match:
         title = title_match.group(1).strip()
-
     marker = re.search(r"(?im)^Markdown Content:\s*$", raw)
     if marker:
         raw = raw[marker.end():].strip()
     else:
         raw = re.sub(r"(?im)^(Title|URL|Published Time|Description):.*\n?", "", raw).strip()
-
     heading = re.search(r"(?m)^#{1,2}\s+(.+)$", raw)
     if not title and heading:
         title = heading.group(1).strip()
     if heading and heading.start() < 300:
         raw = raw[heading.end():].strip()
+    return title, raw.strip()
 
-    body = raw.strip()
-    chinese_count = _traditional_chinese_char_count(body)
-    if len(body) < 80 or chinese_count < 20:
-        raise RuntimeError(
-            f"Jina Reader 取得的內容不像繁中公告：{len(body)} 字元，繁中字數 {chinese_count}"
-        )
+
+def _read_forum_page_via_reader(url):
+    """用多種 Reader 引擎讀取同一篇繁中論壇頁，且拒絕 Cloudflare 等待頁。"""
+    errors = []
+    for engine in ("browser", "cf-browser-rendering", "direct"):
+        try:
+            reader_url = "https://r.jina.ai/" + url
+            headers = {
+                "Accept": "text/plain",
+                "X-Engine": engine,
+                "X-Timeout": "120",
+                "X-Respond-With": "markdown",
+                "X-Cache-Tolerance": "0",
+                "X-Locale": "zh-TW",
+            }
+            response = requests.get(reader_url, headers=headers, timeout=150)
+            response.raise_for_status()
+            title, body = _reader_text_to_title_body(response.text)
+            cjk = _validate_traditional_forum_content(title, body)
+            print(
+                f"  Jina Reader 引擎 {engine} 取得繁中論壇正文："
+                f"{len(body):,} 字元，繁中字數 {cjk:,}。"
+            )
+            return title, body
+        except Exception as error:
+            errors.append(f"{engine}: {error}")
+            print(f"  Jina Reader 引擎 {engine} 未取得有效正文：{error}")
+
+    raise RuntimeError("所有 Reader 引擎均未取得可驗證的繁中論壇正文；" + " | ".join(errors))
+
+
+def _read_forum_page_via_google_translate(url):
+    """最後備援仍讀取同一篇 forums.warframe.com 頁面，透過 Google 網頁翻譯代理取回。"""
+    parsed = urlsplit(url)
+    translated_url = (
+        f"https://{parsed.netloc.replace('.', '-')}.translate.goog{parsed.path}"
+        "?_x_tr_sl=auto&_x_tr_tl=zh-TW&_x_tr_hl=zh-TW"
+    )
+    response = requests.get(translated_url, headers=HEADERS, timeout=90)
+    response.raise_for_status()
+    title, body = _parse_topic_html(url, response.text)
+    cjk = _validate_traditional_forum_content(title, body)
     print(
-        f"  Jina Reader 繁中論壇正文：{len(body):,} 字元，繁中字數 {chinese_count:,}。"
+        f"  Google 翻譯代理取得論壇正文：{len(body):,} 字元，繁中字數 {cjk:,}。"
     )
     return title, body
 
 
 def extract_topic(url):
-    """以繁中論壇主題頁為唯一正文來源；直接連線受阻時改由 Reader 代讀。"""
+    """以指定繁中論壇主題頁為唯一內容來源；封鎖頁與短節錄一律拒絕。"""
     url = normalize_url(url)
     direct_error = ""
     try:
         response = SESSION.get(url, timeout=35)
         response.raise_for_status()
-        soup = BeautifulSoup(response.text, "html.parser")
-        title = _topic_title_from_soup(soup, url.rstrip("/").split("/")[-1])
-
-        first_post = soup.select_one("article.ipsComment")
-        content_node = None
-        if first_post:
-            content_node = first_post.select_one("[data-role='commentContent'], .ipsType_richText")
-
-        if content_node is None:
-            candidates = soup.select("[data-role='commentContent'], .ipsType_richText")
-            if candidates:
-                content_node = max(candidates, key=lambda el: len(el.get_text(" ", strip=True)))
-
-        if content_node is not None:
-            body = clean_html(str(content_node))
-        else:
-            candidates = soup.select("main, .ipsLayout_content, #ipsLayout_mainArea, article")
-            candidates = [x for x in candidates if len(x.get_text(" ", strip=True)) > 120]
-            body = clean_html(str(max(candidates, key=lambda el: len(el.get_text(" ", strip=True))))) if candidates else ""
-
-        chinese_count = _traditional_chinese_char_count(body)
-        if len(body) >= 80 and chinese_count >= 20:
-            print(
-                f"  直接取得繁中論壇正文：{len(body):,} 字元；繁中字數 {chinese_count:,}。"
-            )
-            return title, body
-        direct_error = f"直接頁面正文過短或非繁中（{len(body)} 字元）"
+        title, body = _parse_topic_html(url, response.text)
+        cjk = _validate_traditional_forum_content(title, body)
+        print(f"  直接取得繁中論壇正文：{len(body):,} 字元；繁中字數 {cjk:,}。")
+        return title, body
     except Exception as error:
         direct_error = str(error)
 
-    print(f"  直接讀取論壇失敗，改由 Reader 讀取同一篇繁中論壇文章：{direct_error}")
-    return _read_forum_page_via_reader(url)
+    print(f"  直接讀取繁中論壇失敗，改用代讀方式：{direct_error}")
+    reader_error = ""
+    try:
+        return _read_forum_page_via_reader(url)
+    except Exception as error:
+        reader_error = str(error)
+        print(f"  Reader 無法取得有效內容，嘗試論壇頁代理：{reader_error}")
+
+    try:
+        return _read_forum_page_via_google_translate(url)
+    except Exception as error:
+        raise RuntimeError(
+            f"繁中論壇頁無法取得可驗證正文。直接讀取：{direct_error}；"
+            f"Reader：{reader_error}；Google 代理：{error}"
+        )
 
 
 
@@ -549,32 +604,40 @@ def run_replay_file(path=DEFAULT_REPLAY_FILE):
     for index, item in enumerate(items):
         forum_url = item["url"]
         force = bool(item.get("force", False))
-        if forum_url in seen and not force:
+        probe = bool(item.get("probe", False))
+        if forum_url in seen and not force and not probe:
             print(f"[SEEN] 已經發送過，略過：{forum_url}")
         else:
             try:
-                # Replay always re-reads the original Traditional Chinese forum topic.
+                # Always re-read the selected Traditional Chinese forum topic.
                 # Legacy source_url/body fields are deliberately ignored.
                 title, body = extract_topic(forum_url)
-                if not body or len(body) < 80 or _traditional_chinese_char_count(body) < 20:
-                    raise RuntimeError("繁中論壇正文為空、過短或語言驗證失敗")
+                cjk = _validate_traditional_forum_content(title, body)
                 if _is_major_update_title(title) and len(body) < 5000:
                     raise RuntimeError(f"大型更新正文不完整：僅 {len(body)} 字元")
 
-                chinese_count = _traditional_chinese_char_count(body)
+                expected_title = str(item.get("title") or "").strip()
+                if expected_title and not any(
+                    token in title for token in ("45", "桃源", "世外桃源")
+                ):
+                    raise RuntimeError(f"頁面標題與指定公告不符：{title!r}")
+
                 print(
                     f"[REPLAY-SOURCE] 繁中論壇原文 {len(body):,} 字元；"
-                    f"繁中字數 {chinese_count:,}"
+                    f"繁中字數 {cjk:,}；標題={title}"
                 )
-                summary = summarize_warframe(title, body, forum_url)
-                if not summary:
-                    raise RuntimeError("Gemini 摘要失敗")
-                if not send_discord("warframe", title, summary, forum_url):
-                    raise RuntimeError("Discord 發送失敗")
+                if probe:
+                    print(f"[FORUM-PROBE-OK] {forum_url}")
+                else:
+                    summary = summarize_warframe(title, body, forum_url)
+                    if not summary:
+                        raise RuntimeError("Gemini 摘要失敗")
+                    if not send_discord("warframe", title, summary, forum_url):
+                        raise RuntimeError("Discord 發送失敗")
 
-                seen.add(forum_url)
-                save_seen(seen)
-                print(f"[REPLAY-SENT] {title}")
+                    seen.add(forum_url)
+                    save_seen(seen)
+                    print(f"[REPLAY-SENT] {title}")
 
             except Exception as error:
                 print(f"[REPLAY-FAILED] {forum_url} / {error}")
