@@ -19,8 +19,7 @@ from discord_sender import send_discord
 
 BASE_URL = "https://forums.warframe.com"
 RSS_URL = os.getenv("WARFRAME_RSS_URL", "").strip() or (
-    "https://forums.warframe.com/forum/1563-"
-    "%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/.xml"
+    "https://forums.warframe.com/forum/3-pc-update-notes.xml/"
 )
 FORUM_LISTING_URL = os.getenv("WARFRAME_FORUM_LISTING_URL", "").strip() or (
     "https://forums.warframe.com/forum/3-pc-update-notes/"
@@ -35,6 +34,7 @@ HEADERS = {
         "(KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36"
     ),
     "Accept-Language": "en-US,en;q=0.9,zh-TW;q=0.8",
+    "Referer": "https://www.warframe.com/",
 }
 
 
@@ -98,6 +98,39 @@ def _topic_title_from_soup(soup, fallback=""):
         if value:
             return value
     return fallback
+
+
+def extract_official_patch_notes(url):
+    """從 Warframe 官方網站取得 PC 版本更新／熱修全文，避開論壇文章頁的 403。"""
+    response = requests.get(url, headers=HEADERS, timeout=40)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "html.parser")
+
+    for tag in soup(["script", "style", "noscript", "nav", "footer", "header"]):
+        tag.decompose()
+
+    selectors = [
+        "article", "main", "[class*='patch-note']", "[class*='patchNote']",
+        "[class*='content']", "[class*='Content']", ".prose"
+    ]
+    candidates = []
+    for selector in selectors:
+        for node in soup.select(selector):
+            text = node.get_text("\\n", strip=True)
+            if len(text) > 300:
+                candidates.append((len(text), node))
+
+    # Fallback: JSON-LD / Next data is not required when the official page has a rendered article.
+    if not candidates:
+        raise RuntimeError("Warframe 官方更新頁找不到正文容器")
+
+    _, article = max(candidates, key=lambda pair: pair[0])
+    body = clean_html(str(article))
+    if len(body) < 300:
+        raise RuntimeError(f"Warframe 官方更新正文太短：{len(body)} 字元")
+    title = _topic_title_from_soup(soup, url.rstrip("/").split("/")[-1])
+    print(f"  官方網站正文抓取：{len(body)} 字元。")
+    return title, body
 
 
 def extract_topic(url):
@@ -301,13 +334,19 @@ def run_replay_file(path=DEFAULT_REPLAY_FILE):
 
     try:
         data = json.loads(queue_path.read_text(encoding="utf-8"))
-        urls = []
-        url_seen = set()
-        for value in data.get("urls", []):
-            url = normalize_url(value)
-            if url and url not in url_seen:
-                urls.append(url)
-                url_seen.add(url)
+        raw_items = data.get("items")
+        if raw_items is None:
+            raw_items = [{"url": value} for value in data.get("urls", [])]
+        items = []
+        seen_queue = set()
+        for raw in raw_items:
+            if isinstance(raw, str):
+                raw = {"url": raw}
+            forum_url = normalize_url(raw.get("url", ""))
+            if forum_url and forum_url not in seen_queue:
+                raw["url"] = forum_url
+                items.append(raw)
+                seen_queue.add(forum_url)
     except Exception as e:
         print(f"補發清單格式錯誤：{e}")
         return False
@@ -316,37 +355,54 @@ def run_replay_file(path=DEFAULT_REPLAY_FILE):
     pending = []
     failed = False
 
-    for index, url in enumerate(urls):
-        if url in seen:
-            print(f"[SEEN] 已經發送過，略過：{url}")
+    for index, item in enumerate(items):
+        forum_url = item["url"]
+        if forum_url in seen:
+            print(f"[SEEN] 已經發送過，略過：{forum_url}")
         else:
             try:
-                title, body = extract_topic(url)
+                title = str(item.get("title") or "").strip()
+                body = str(item.get("body") or "").strip()
+                source_url = str(item.get("source_url") or "").strip()
+
+                if source_url:
+                    official_title, official_body = extract_official_patch_notes(source_url)
+                    title = title or official_title
+                    body = official_body
+                    send_url = source_url
+                elif not body:
+                    # Only use this for forum-only announcements. A 403 will be retained for retry.
+                    title, body = extract_topic(forum_url)
+                    send_url = forum_url
+                else:
+                    send_url = forum_url
+
                 if not body or len(body) < 80:
                     raise RuntimeError("官方貼文正文抓取為空或長度不足")
-                summary = summarize_warframe(title, body, url)
+                title = title or forum_url
+                summary = summarize_warframe(title, body, send_url)
                 if not summary:
                     raise RuntimeError("Gemini 摘要失敗")
-                if not send_discord("warframe", title, summary, url):
+                if not send_discord("warframe", title, summary, send_url):
                     raise RuntimeError("Discord 發送失敗")
 
-                seen.add(url)
+                seen.add(forum_url)
                 save_seen(seen)
                 print(f"[REPLAY-SENT] {title}")
 
             except Exception as e:
-                print(f"[REPLAY-FAILED] {url} / {e}")
-                pending.append(url)
+                print(f"[REPLAY-FAILED] {forum_url} / {e}")
+                pending.append(item)
                 failed = True
 
-        # 每處理一篇就寫回佇列：成功/已讀會移除，失敗則保留供下次重試。
-        remaining = pending + urls[index + 1:]
+        # Persist the remaining queue after each item so completed posts are never resent.
+        remaining = pending + items[index + 1:]
         queue_path.write_text(
-            json.dumps({"urls": remaining}, ensure_ascii=False, indent=2),
+            json.dumps({"items": remaining}, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
 
-    remaining = json.loads(queue_path.read_text(encoding="utf-8")).get("urls", [])
+    remaining = json.loads(queue_path.read_text(encoding="utf-8")).get("items", [])
     print(f"補發結束：尚待重試 {len(remaining)} 篇。")
     return not failed and not remaining
 
