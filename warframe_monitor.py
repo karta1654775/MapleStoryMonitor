@@ -275,22 +275,53 @@ def get_new_topics(seen):
     return list(reversed(new_items))
 
 
+def _is_major_update_title(title):
+    """大型版本更新若 RSS 只回傳短摘要，不能把摘要誤當完整公告發送。"""
+    return bool(re.search(r"(?:更新|update)\\s*\\d+", title or "", re.IGNORECASE))
+
+
 def _process_topic(item, seen, update_seen=True):
     url = normalize_url(item.get("url", ""))
     title = item.get("title", "") or url
     body = item.get("content", "")
 
     if not body or len(body) < 80:
-        title, body = extract_topic(url)
+        try:
+            page_title, page_body = extract_topic(url)
+            if page_title:
+                title = page_title
+            if len(page_body) > len(body):
+                body = page_body
+        except Exception as error:
+            print(f"  RSS 正文不足，論壇主題頁擷取也失敗：{error}")
+
+    # For major version updates, a short RSS excerpt is not safe to summarize as the full patch.
+    if _is_major_update_title(title) and len(body) < 5000:
+        try:
+            page_title, page_body = extract_topic(url)
+            if page_title:
+                title = page_title
+            if len(page_body) > len(body):
+                body = page_body
+        except Exception as error:
+            print(f"  大型更新全文擷取失敗：{error}")
+
+        if len(body) < 5000:
+            print(
+                f"  大型版本更新正文只有 {len(body)} 字元，可能是 RSS 節錄；"
+                "為避免漏掉改版內容，本篇暫不發送、不標記已讀。"
+            )
+            return False
 
     if not body or len(body) < 80:
         print(f"  正文不足，跳過且不標記已讀：{url}")
         return False
 
+    print(f"  官方繁中論壇正文：{len(body):,} 字元。")
     print(f"處理：{title}")
     summary = summarize_warframe(title, body, url)
     if not summary:
-        print("  Gemini 沒有產生摘要，跳過且不標記已讀。")
+        print("  Gemini 摘要未通過完整性檢查，跳過且不標記已讀。")
         return False
 
     if not send_discord("warframe", title, summary, url):
