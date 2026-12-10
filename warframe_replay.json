@@ -1,20 +1,4 @@
 {
-  "purpose": "One-time replay of the three official Warframe Tau notices missed by the old forum RSS fetcher.",
-  "items": [
-    {
-      "title": "Tau Update - Steel Path Requirement & Upcoming Changes/Fixes Preview",
-      "url": "https://forums.warframe.com/topic/1532431-tau-update-steel-path-requirement-upcoming-changesfixes-preview/",
-      "body": "官方 Tau 更新前瞻公告（2026/11/12）：\n鋼鐵之路資格：只要玩家已在始源星系解鎖鋼鐵之路，就能進入 Tau 的鋼鐵之路；不需要完成始源星系鋼鐵之路全部任務，解鎖即可。\nTau 上線時將強化部分衝擊、穿刺、切割（IPS）Mod，這些原本可在始源星系取得的 Mod 會獲得更好的數值與效果。\n官方預告會隨 Tau 更新推出的修正包括：On Call Crew 召喚後不攻擊；Nidus 的 Parasitic Vitality 與 Companion Link Vitality 互動造成同伴生命值異常；駕駛席使用 Dispensary 時能量球未被消耗；《The Sacrifice》過場照明閃爍；Specter 擊殺 Eximus 時 Entropic Kuva 不掉落；部分干擾任務的 Determined Demolisher 無法進入易傷狀態；Voruna 的 Shroud of Dynar 增益未顯示於 HUD；Garuda 的 Talons 未受 Elemental Augment Mod 增益；Security Bypasses 生成在玩家無法抵達的位置。\n官方表示仍有更多修正會在正式版本更新公告中公布。"
-    },
-    {
-      "title": "Update 45: Tau",
-      "url": "https://forums.warframe.com/topic/1534598-update-45-tau/",
-      "source_url": "https://www.warframe.com/en/patch-notes/pc/45-0-0"
-    },
-    {
-      "title": "Tau: Hotfix 45.0.1",
-      "url": "https://forums.warframe.com/topic/1534954-tau-hotfix-4501/",
-      "source_url": "https://www.warframe.com/en/patch-notes/pc/45-0-1"
-    }
-  ]
+  "purpose": "Completed one-time replay; all three notices were confirmed sent to Discord.",
+  "items": []
 }
