@@ -21,7 +21,7 @@ def build_warframe_prompt(title, body, url):
 網址：{url}
 
 【論壇原文】
-{body[:40000]}
+{body[:160000]}
 
 【輸出格式固定，只能輸出以下 4 個區塊，不要有多餘的開場白或結語】
 
