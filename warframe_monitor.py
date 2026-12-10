@@ -116,7 +116,7 @@ def extract_official_patch_notes(url):
     candidates = []
     for selector in selectors:
         for node in soup.select(selector):
-            text = node.get_text("\\n", strip=True)
+            text = node.get_text("\n", strip=True)
             if len(text) > 300:
                 candidates.append((len(text), node))
 
