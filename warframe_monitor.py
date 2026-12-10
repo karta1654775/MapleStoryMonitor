@@ -106,7 +106,7 @@ def _topic_title_from_soup(soup, fallback=""):
 
 def extract_official_patch_notes(url):
     """從 Warframe 官方網站取得 PC 版本更新／熱修全文，避開論壇文章頁的 403。"""
-    response = requests.get(url, headers=HEADERS, timeout=40)
+    response = SESSION.get(url, timeout=40)
     response.raise_for_status()
     soup = BeautifulSoup(response.text, "html.parser")
 
@@ -140,7 +140,7 @@ def extract_official_patch_notes(url):
 def extract_topic(url):
     """從官方論壇主題頁取得標題與首篇貼文內容。"""
     url = normalize_url(url)
-    response = requests.get(url, headers=HEADERS, timeout=35)
+    response = SESSION.get(url, timeout=35)
     response.raise_for_status()
     soup = BeautifulSoup(response.text, "html.parser")
     title = _topic_title_from_soup(soup, url.rstrip("/").split("/")[-1])
@@ -199,7 +199,7 @@ def _parse_rss_with_html_fallback(raw_xml):
 
 def get_forum_listing_topics():
     """直接讀官方 PC Update Notes 列表，作為 RSS 解析異常時的備援。"""
-    response = requests.get(FORUM_LISTING_URL, headers=HEADERS, timeout=35)
+    response = SESSION.get(FORUM_LISTING_URL, timeout=35)
     response.raise_for_status()
     soup = BeautifulSoup(response.text, "html.parser")
     items = []
@@ -228,9 +228,9 @@ def get_new_topics(seen):
     by_url = {}
 
     try:
-        response = requests.get(RSS_URL, headers=HEADERS, timeout=35)
+        response = SESSION.get(RSS_URL, timeout=35)
         response.raise_for_status()
-        raw_xml = response.text
+        raw_xml = response.content
         feed = feedparser.parse(raw_xml)
         if getattr(feed, "bozo", False):
             print(f"RSS 解析警告（仍會保留已解析項目）：{feed.bozo_exception}")
