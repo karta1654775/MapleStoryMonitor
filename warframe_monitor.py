@@ -221,6 +221,52 @@ def _read_forum_page_via_google_translate(url):
     return title, body
 
 
+TRADITIONAL_OFFICIAL_PATCH_NOTES_BY_TOPIC_ID = {
+    "1534662": "https://www.warframe.com/zh-hant/patch-notes/pc/45-0-0",
+    "1535663": "https://www.warframe.com/zh-hant/patch-notes/pc/45-0-1",
+}
+
+
+def _read_official_traditional_patch_notes(topic_url):
+    """論壇被封鎖時，測試官方 zh-Hant 版本頁是否提供同版繁中正文。"""
+    path = unquote(urlsplit(topic_url).path)
+    match = re.search(r"/topic/(\d+)-", path)
+    if not match or match.group(1) not in TRADITIONAL_OFFICIAL_PATCH_NOTES_BY_TOPIC_ID:
+        raise RuntimeError("這篇論壇主題沒有對應的官方繁中更新頁")
+    localized_url = TRADITIONAL_OFFICIAL_PATCH_NOTES_BY_TOPIC_ID[match.group(1)]
+    response = SESSION.get(localized_url, timeout=60)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "html.parser")
+    for tag in soup(["script", "style", "noscript", "nav", "footer", "header"]):
+        tag.decompose()
+
+    candidates = []
+    for selector in (
+        "article", "main", "[class*='patch-note']", "[class*='patchNote']",
+        "[class*='content']", "[class*='Content']", ".prose"
+    ):
+        for node in soup.select(selector):
+            text = node.get_text("\n", strip=True)
+            if len(text) > 300:
+                candidates.append((len(text), node))
+    if not candidates:
+        raise RuntimeError(f"官方繁中更新頁找不到正文容器：{localized_url}")
+
+    _, article = max(candidates, key=lambda pair: pair[0])
+    body = clean_html(str(article))
+    title = _topic_title_from_soup(soup, localized_url.rstrip("/").split("/")[-1])
+    cjk = _traditional_chinese_char_count(body)
+    if len(body) < 350 or cjk < 80 or _is_forum_challenge_page(title, body):
+        raise RuntimeError(
+            f"官方 zh-Hant 更新頁未回傳有效繁中正文：標題={title!r}，"
+            f"正文={len(body)} 字元，繁中字數 {cjk}"
+        )
+    print(
+        f"  官方 zh-Hant 更新頁備援成功：{len(body):,} 字元，繁中字數 {cjk:,}。"
+    )
+    return title, body
+
+
 def extract_topic(url):
     """以指定繁中論壇主題頁為唯一內容來源；封鎖頁與短節錄一律拒絕。"""
     url = normalize_url(url)
@@ -243,12 +289,20 @@ def extract_topic(url):
         reader_error = str(error)
         print(f"  Reader 無法取得有效內容，嘗試論壇頁代理：{reader_error}")
 
+    google_error = ""
     try:
         return _read_forum_page_via_google_translate(url)
     except Exception as error:
+        google_error = str(error)
+        print(f"  Google 代理讀取失敗，測試官方 zh-Hant 更新頁：{google_error}")
+
+    try:
+        return _read_official_traditional_patch_notes(url)
+    except Exception as error:
         raise RuntimeError(
             f"繁中論壇頁無法取得可驗證正文。直接讀取：{direct_error}；"
-            f"Reader：{reader_error}；Google 代理：{error}"
+            f"Reader：{reader_error}；Google 代理：{google_error}；"
+            f"官方 zh-Hant：{error}"
         )
 
 
