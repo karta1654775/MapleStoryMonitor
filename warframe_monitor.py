@@ -1,35 +1,60 @@
 import os
 import sys
 import json
+import re
 from datetime import datetime
+from pathlib import Path
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
+import requests
+from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
 load_dotenv()
 
 import feedparser
-from bs4 import BeautifulSoup
-
 from warframe_summary import summarize_warframe
 from discord_sender import send_discord
 
-# 你原本在用的 RSS 網址；如果跟這裡的預設值不一樣，請用環境變數 WARFRAME_RSS_URL 覆蓋。
-# 注意：GitHub Actions 的 vars.WARFRAME_RSS_URL 若未設定會是空字串，
-# os.getenv 在空字串時不會回傳預設值，所以用 .strip() or 預設值來處理。
+
+BASE_URL = "https://forums.warframe.com"
 RSS_URL = os.getenv("WARFRAME_RSS_URL", "").strip() or (
     "https://forums.warframe.com/forum/1563-"
     "%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/.xml"
 )
-
+FORUM_LISTING_URL = os.getenv("WARFRAME_FORUM_LISTING_URL", "").strip() or (
+    "https://forums.warframe.com/forum/3-pc-update-notes/"
+)
 SEEN_FILE = "warframe_seen.json"
-MAX_NEW_PER_RUN = int(os.getenv("WARFRAME_MAX_NEW_PER_RUN", "5"))
+DEFAULT_REPLAY_FILE = "warframe_replay.json"
+MAX_NEW_PER_RUN = int(os.getenv("WARFRAME_MAX_NEW_PER_RUN", "10"))
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36"
+    ),
+    "Accept-Language": "en-US,en;q=0.9,zh-TW;q=0.8",
+}
+
+
+def normalize_url(url):
+    if not url:
+        return ""
+    absolute = urljoin(BASE_URL, str(url).strip())
+    parts = urlsplit(absolute)
+    # Remove tracking/query fragments while preserving the canonical forum topic path.
+    path = parts.path.rstrip("/") + "/"
+    return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
 
 
 def load_seen():
     try:
         with open(SEEN_FILE, "r", encoding="utf-8") as f:
-            return set(json.load(f))
-    except Exception:
+            data = json.load(f)
+        return {normalize_url(x) for x in data if x}
+    except Exception as e:
+        print(f"讀取 {SEEN_FILE} 失敗，先使用空集合：{e}")
         return set()
 
 
@@ -39,174 +64,303 @@ def save_seen(seen):
 
 
 def clean_html(html_text):
-    """將 RSS description 中的 HTML 轉為純文字，保留段落與條列結構。"""
+    """將貼文 HTML 轉為純文字，保留段落、條列與連結。"""
     if not html_text:
         return ""
-    soup = BeautifulSoup(html_text, "html.parser")
-
-    # 移除 style、script、meta 等非內容標籤
-    for tag in soup(["style", "script", "meta"]):
+    soup = BeautifulSoup(str(html_text), "html.parser")
+    for tag in soup(["style", "script", "meta", "noscript"]):
         tag.decompose()
-
-    # 將 <br> 轉為換行
     for br in soup.find_all("br"):
-        br.replace_with("\n")
-
-    # 保留超連結的 URL（Warframe 更新日誌常包含回饋論壇連結）
+        br.replace_with("\\n")
     for a in soup.find_all("a", href=True):
-        text = a.get_text().strip()
-        if text:
-            a.replace_with(f"{text} ({a['href']})")
-        else:
-            a.decompose()
-
-    # 條列項目前面加上 "- "
+        label = a.get_text(" ", strip=True)
+        href = a["href"]
+        a.replace_with(f"{label} ({href})" if label else href)
     for li in soup.find_all("li"):
-        li.insert_before("\n- ")
-
-    # 段落標題前後加換行
+        li.insert_before("\\n- ")
     for tag in soup.find_all(["p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol"]):
-        tag.insert_before("\n")
-        tag.insert_after("\n")
+        tag.insert_before("\\n")
+        tag.insert_after("\\n")
+    lines = [line.strip() for line in soup.get_text("\\n").splitlines() if line.strip()]
+    return "\\n".join(lines)
 
-    text = soup.get_text()
 
-    # 清理多餘的空行
-    lines = []
-    for line in text.split("\n"):
-        line = line.strip()
-        if line:
-            lines.append(line)
+def _topic_title_from_soup(soup, fallback=""):
+    for selector in ("h1.ipsType_pageTitle", "h1", "meta[property='og:title']"):
+        node = soup.select_one(selector)
+        if not node:
+            continue
+        if node.name == "meta":
+            value = node.get("content", "")
+        else:
+            value = node.get_text(" ", strip=True)
+        value = re.sub(r"\\s+[-|]\\s+Warframe Forums.*$", "", value).strip()
+        if value:
+            return value
+    return fallback
 
-    return "\n".join(lines)
+
+def extract_topic(url):
+    """從官方論壇主題頁取得標題與首篇貼文內容。"""
+    url = normalize_url(url)
+    response = requests.get(url, headers=HEADERS, timeout=35)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "html.parser")
+    title = _topic_title_from_soup(soup, url.rstrip("/").split("/")[-1])
+
+    # Invision Community 主題頁：優先抓首篇留言，避免把後續玩家回覆併入公告。
+    first_post = soup.select_one("article.ipsComment")
+    content_node = None
+    if first_post:
+        content_node = first_post.select_one("[data-role='commentContent'], .ipsType_richText")
+
+    if content_node is None:
+        candidates = soup.select("[data-role='commentContent'], .ipsType_richText")
+        if candidates:
+            content_node = max(candidates, key=lambda el: len(el.get_text(" ", strip=True)))
+
+    if content_node is not None:
+        body = clean_html(str(content_node))
+    else:
+        # 最後備援：只取主內容容器，不直接使用整頁 body。
+        candidates = soup.select("main, .ipsLayout_content, #ipsLayout_mainArea, article")
+        candidates = [x for x in candidates if len(x.get_text(" ", strip=True)) > 120]
+        body = clean_html(str(max(candidates, key=lambda el: len(el.get_text(" ", strip=True))))) if candidates else ""
+
+    print(f"  抓取正文：{len(body)} 字元。")
+    return title, body
+
+
+def _parse_rss_with_html_fallback(raw_xml):
+    """feedparser 遇到論壇 RSS 中未跳脫字元時，用寬鬆 HTML parser 取回 item。"""
+    soup = BeautifulSoup(raw_xml, "html.parser")
+    items = []
+    for node in soup.find_all("item"):
+        title_node = node.find("title")
+        link_node = node.find("link")
+        description_node = node.find("description") or node.find("content:encoded")
+        title = title_node.get_text(" ", strip=True) if title_node else ""
+        link = link_node.get_text(" ", strip=True) if link_node else ""
+        description = description_node.get_text(" ", strip=True) if description_node else ""
+        link = normalize_url(link)
+        if link and title:
+            items.append({
+                "title": title,
+                "url": link,
+                "content": clean_html(description),
+            })
+    return items
+
+
+def get_forum_listing_topics():
+    """直接讀官方 PC Update Notes 列表，作為 RSS 解析異常時的備援。"""
+    response = requests.get(FORUM_LISTING_URL, headers=HEADERS, timeout=35)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "html.parser")
+    items = []
+    seen_urls = set()
+
+    for anchor in soup.select('a[href*="/topic/"]'):
+        href = anchor.get("href", "")
+        if not re.search(r"/topic/\\d+-", href):
+            continue
+        url = normalize_url(href)
+        title = anchor.get_text(" ", strip=True)
+        if not url or url in seen_urls or not title:
+            continue
+        # Ignore reply pagination and generic navigation anchors.
+        if title.lower() in {"next", "previous", "share", "report"}:
+            continue
+        seen_urls.add(url)
+        items.append({"title": title, "url": url, "content": ""})
+
+    print(f"官方 PC Update Notes 列表抓到 {len(items)} 個主題。")
+    return items
 
 
 def get_new_topics(seen):
-    """讀 RSS，回傳還沒處理過的新主題（標題＋連結＋內容）。
+    """合併 RSS 與官方論壇列表，去重後只回傳未記錄的主題。"""
+    by_url = {}
 
-    RSS description 欄位已包含完整貼文 HTML 內容，
-    直接從 RSS 抓取，不需要再用 Playwright 開啟論壇頁面
-    （Warframe 論壇有 Cloudflare 保護，headless browser 會被擋）。
-    """
-    feed = feedparser.parse(RSS_URL)
-    if getattr(feed, "bozo", False):
-        print(f"RSS 解析警告：{feed.bozo_exception}")
+    try:
+        response = requests.get(RSS_URL, headers=HEADERS, timeout=35)
+        response.raise_for_status()
+        raw_xml = response.text
+        feed = feedparser.parse(raw_xml)
+        if getattr(feed, "bozo", False):
+            print(f"RSS 解析警告：{feed.bozo_exception}")
 
-    items = []
-    for entry in feed.entries:
-        link = str(entry.get("link", "")).strip()
-        title = str(entry.get("title", "")).strip()
-        if link and link not in seen:
+        for entry in feed.entries:
+            url = normalize_url(entry.get("link", ""))
+            title = str(entry.get("title", "")).strip()
             raw_content = str(entry.get("description", "") or entry.get("summary", "") or "")
-            content = clean_html(raw_content)
-            items.append({"title": title, "url": link, "content": content})
+            if url and title:
+                by_url[url] = {
+                    "title": title,
+                    "url": url,
+                    "content": clean_html(raw_content),
+                }
 
-    # RSS 通常是新到舊排序；這裡反轉成舊到新，讓比較早的更新先發送。
-    return list(reversed(items))
+        if not feed.entries:
+            fallback_items = _parse_rss_with_html_fallback(raw_xml)
+            print(f"RSS 寬鬆解析備援取得 {len(fallback_items)} 篇。")
+            for item in fallback_items:
+                by_url[item["url"]] = item
+    except Exception as e:
+        print(f"RSS 讀取失敗：{e}")
+
+    # Always cross-check the official listing; RSS may parse only part of a malformed feed.
+    try:
+        for item in get_forum_listing_topics():
+            by_url.setdefault(item["url"], item)
+    except Exception as e:
+        print(f"官方 PC Update Notes 列表備援失敗：{e}")
+
+    new_items = [item for url, item in by_url.items() if url not in seen]
+    # Try to process older unseen topics before newer ones.
+    return list(reversed(new_items))
 
 
-def get_latest_topic():
-    """取得 RSS 中最新的一篇主題（用於 simulate 模式）。"""
-    feed = feedparser.parse(RSS_URL)
-    if getattr(feed, "bozo", False):
-        print(f"RSS 解析警告：{feed.bozo_exception}")
+def _process_topic(item, seen, update_seen=True):
+    url = normalize_url(item.get("url", ""))
+    title = item.get("title", "") or url
+    body = item.get("content", "")
 
-    if not feed.entries:
-        return None
+    if not body or len(body) < 80:
+        title, body = extract_topic(url)
 
-    entry = feed.entries[0]  # RSS 新到舊，第一筆就是最新
-    link = str(entry.get("link", "")).strip()
-    title = str(entry.get("title", "")).strip()
-    raw_content = str(entry.get("description", "") or entry.get("summary", "") or "")
-    content = clean_html(raw_content)
+    if not body or len(body) < 80:
+        print(f"  正文不足，跳過且不標記已讀：{url}")
+        return False
 
-    return {"title": title, "url": link, "content": content}
+    print(f"處理：{title}")
+    summary = summarize_warframe(title, body, url)
+    if not summary:
+        print("  Gemini 沒有產生摘要，跳過且不標記已讀。")
+        return False
+
+    if not send_discord("warframe", title, summary, url):
+        print("  Discord 發送失敗，跳過且不標記已讀。")
+        return False
+
+    if update_seen:
+        seen.add(url)
+        save_seen(seen)
+
+    print(f"  已成功發送：{title}")
+    return True
 
 
 def run_once():
     seen = load_seen()
     new_items = get_new_topics(seen)
-
     if not new_items:
         print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] 沒有新的更新日誌。")
-        return
+        return 0
 
-    print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] 發現 {len(new_items)} 篇新更新日誌。")
-
-    processed = 0
+    print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] 發現 {len(new_items)} 篇未讀主題。")
+    success = 0
     for item in new_items:
-        title, url = item["title"], item["url"]
-        body = item.get("content", "")
-        print(f"處理：{title}")
-
+        if success >= MAX_NEW_PER_RUN:
+            print(f"達到單輪上限 {MAX_NEW_PER_RUN} 篇，本輪結束。")
+            break
         try:
-            if not body:
-                print("  內文抓取為空，跳過，不標記已讀（下次會重試）。")
-                continue
-
-            summary = summarize_warframe(title, body, url)
-            if not summary:
-                print("  Gemini 沒有產生摘要，跳過，不標記已讀。")
-                continue
-
-            if not send_discord("warframe", title, summary, url):
-                print("  Discord 發送失敗，跳過，不標記已讀。")
-                continue
-
-            seen.add(url)
-            processed += 1
-            print(f"  已發送：{title}")
-
-            if processed >= MAX_NEW_PER_RUN:
-                print(f"已達單輪上限 {MAX_NEW_PER_RUN} 篇，本輪提前結束。")
-                break
-
+            if _process_topic(item, seen, update_seen=True):
+                success += 1
         except Exception as e:
-            print(f"  處理失敗：{url}\n  原因：{e}")
+            print(f"  處理失敗：{item.get('url')} / {e}")
 
-    save_seen(seen)
-    print(f"本輪成功發送 {processed} 篇。目前 seen：約 {len(seen)} 篇。")
+    print(f"本輪成功發送 {success} 篇；seen 共 {len(seen)} 筆。")
+    return success
 
 
 def run_simulate():
-    """抓 RSS 中最新的一篇更新日誌，整理後發送到 Discord。
+    """只抓最新一篇做測試，不修改 seen。"""
+    print("\\n=== 模擬模式：抓取最新一篇更新日誌（不修改 seen.json） ===")
+    try:
+        topics = get_forum_listing_topics()
+    except Exception as e:
+        print(f"官方列表讀取失敗，改試 RSS：{e}")
+        topics = get_new_topics(set())
 
-    不讀取 seen，不修改 seen.json。
-    適合第一次測試 Discord、Gemini 與 Secrets 是否正常。
-    """
-    print("\n=== 模擬模式：抓取最新一篇更新日誌（不修改 seen.json） ===")
-
-    item = get_latest_topic()
-    if not item:
+    if not topics:
         print("找不到任何更新日誌。")
-        return
+        return False
 
-    title, url, body = item["title"], item["url"], item["content"]
-    print(f"[SIMULATE] {title}")
-    print(f"  網址：{url}")
+    item = topics[0]
+    print(f"[SIMULATE] {item['title']}\\n{item['url']}")
+    return _process_topic(item, load_seen(), update_seen=False)
 
-    if not body:
-        print("  內文抓取為空，無法測試。")
-        return
+
+def run_replay_file(path=DEFAULT_REPLAY_FILE):
+    """逐篇補發 queue 中的官方主題；成功一篇就同步更新 seen 與 queue。"""
+    queue_path = Path(path)
+    if not queue_path.exists():
+        print(f"找不到補發清單：{path}")
+        return False
 
     try:
-        summary = summarize_warframe(title, body, url)
-        if not summary:
-            print("  Gemini 沒有產生摘要。")
-            return
-
-        if send_discord("warframe", title, summary, url):
-            print("  模擬發送成功。")
-        else:
-            print("  模擬發送失敗。")
+        data = json.loads(queue_path.read_text(encoding="utf-8"))
+        urls = [normalize_url(x) for x in data.get("urls", []) if x]
     except Exception as e:
-        print(f"  模擬發送失敗：{e}")
+        print(f"補發清單格式錯誤：{e}")
+        return False
 
-    print("seen.json：未修改。")
+    seen = load_seen()
+    pending = []
+    failed = False
+
+    for url in urls:
+        if url in seen:
+            print(f"[SEEN] 已經發送過，略過：{url}")
+            continue
+
+        try:
+            title, body = extract_topic(url)
+            if not body or len(body) < 80:
+                raise RuntimeError("官方貼文正文抓取為空或長度不足")
+            summary = summarize_warframe(title, body, url)
+            if not summary:
+                raise RuntimeError("Gemini 摘要失敗")
+            if not send_discord("warframe", title, summary, url):
+                raise RuntimeError("Discord 發送失敗")
+
+            seen.add(url)
+            save_seen(seen)
+            print(f"[REPLAY-SENT] {title}")
+
+        except Exception as e:
+            print(f"[REPLAY-FAILED] {url} / {e}")
+            pending.append(url)
+            failed = True
+
+        # Persist the remaining queue after every item, so a retry never duplicates successes.
+        queue_path.write_text(
+            json.dumps({"urls": pending + urls[urls.index(url) + 1:]}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    remaining = json.loads(queue_path.read_text(encoding="utf-8")).get("urls", [])
+    print(f"補發結束：尚待重試 {len(remaining)} 篇。")
+    return not failed and not remaining
 
 
 def main():
+    if "--replay-file" in sys.argv:
+        try:
+            path = sys.argv[sys.argv.index("--replay-file") + 1]
+        except (ValueError, IndexError):
+            path = DEFAULT_REPLAY_FILE
+        ok = run_replay_file(path)
+        if not ok:
+            raise SystemExit(1)
+        return
+
     if "--scan-once" in sys.argv:
+        run_once()
+        return
+
+    if "--send-pending" in sys.argv:
         run_once()
         return
 
@@ -214,9 +368,7 @@ def main():
         run_simulate()
         return
 
-    print("請使用 --scan-once 執行單輪掃描，或 --simulate 測試最新一篇。")
-    print("例如：python warframe_monitor.py --scan-once")
-    print("例如：python warframe_monitor.py --simulate")
+    print("請使用 --scan-once 正常掃描，--send-pending 補發所有未讀公告，--simulate 測試最新一篇，或 --replay-file 指定補發清單。")
 
 
 if __name__ == "__main__":
