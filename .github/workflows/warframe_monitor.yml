@@ -105,4 +105,8 @@ jobs:
             git rm --cached --ignore-unmatch warframe_replay.json || true
           fi
           git commit -m "chore: update Warframe seen and replay state"
+
+          # 其他遊戲的 workflow 可能同時更新 main；先 rebase 最新 main 再推送。
+          git fetch origin main
+          git rebase origin/main
           git push
