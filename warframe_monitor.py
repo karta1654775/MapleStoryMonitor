@@ -330,7 +330,7 @@ def run_once():
 
 def run_simulate():
     """從指定的繁中 PC 更新日誌 RSS 取得最新一篇，送出測試但不修改 seen。"""
-    print("\\n=== 模擬模式：以繁中「更新日誌（PC）」RSS 最新一篇測試（不修改 seen.json） ===")
+    print("\n=== 模擬模式：以繁中「更新日誌（PC）」RSS 最新一篇測試（不修改 seen.json） ===")
 
     try:
         # get_new_topics returns oldest -> newest; the final item is the latest.
@@ -344,7 +344,7 @@ def run_simulate():
         return False
 
     item = topics[-1]
-    print(f"[SIMULATE] {item['title']}\\n{item['url']}")
+    print(f"[SIMULATE] {item['title']}\n{item['url']}")
     print(f"RSS 內文長度：{len(item.get('content', '') or '')} 字元。")
     return _process_topic(item, load_seen(), update_seen=False)
 
