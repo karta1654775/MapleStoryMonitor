@@ -267,6 +267,47 @@ def _read_official_traditional_patch_notes(topic_url):
     return title, body
 
 
+def _read_forum_page_via_public_proxy(url):
+    """嘗試公開 HTML 代理讀取原始繁中論壇主題；只接受通過繁中正文驗證的回應。"""
+    proxies = [
+        (
+            "AllOrigins",
+            "https://api.allorigins.win/raw",
+            {"url": url},
+        ),
+        (
+            "CorsProxy",
+            "https://corsproxy.io/",
+            {"url": url},
+        ),
+        (
+            "CodeTabs",
+            "https://api.codetabs.com/v1/proxy",
+            {"quest": url},
+        ),
+    ]
+    errors = []
+    for name, endpoint, params in proxies:
+        try:
+            response = requests.get(
+                endpoint,
+                params=params,
+                headers=HEADERS,
+                timeout=90,
+            )
+            response.raise_for_status()
+            title, body = _parse_topic_html(url, response.text)
+            cjk = _validate_traditional_forum_content(title, body)
+            print(
+                f"  {name} 取得繁中論壇正文：{len(body):,} 字元，繁中字數 {cjk:,}。"
+            )
+            return title, body
+        except Exception as error:
+            errors.append(f"{name}: {error}")
+            print(f"  {name} 未取得有效繁中正文：{error}")
+    raise RuntimeError("公開代理均未取得可驗證正文；" + " | ".join(errors))
+
+
 def extract_topic(url):
     """以指定繁中論壇主題頁為唯一內容來源；封鎖頁與短節錄一律拒絕。"""
     url = normalize_url(url)
@@ -296,13 +337,20 @@ def extract_topic(url):
         google_error = str(error)
         print(f"  Google 代理讀取失敗，測試官方 zh-Hant 更新頁：{google_error}")
 
+    localized_error = ""
     try:
         return _read_official_traditional_patch_notes(url)
+    except Exception as error:
+        localized_error = str(error)
+        print(f"  官方 zh-Hant 更新頁不合格，測試公開論壇代理：{localized_error}")
+
+    try:
+        return _read_forum_page_via_public_proxy(url)
     except Exception as error:
         raise RuntimeError(
             f"繁中論壇頁無法取得可驗證正文。直接讀取：{direct_error}；"
             f"Reader：{reader_error}；Google 代理：{google_error}；"
-            f"官方 zh-Hant：{error}"
+            f"官方 zh-Hant：{localized_error}；公開代理：{error}"
         )
 
 
