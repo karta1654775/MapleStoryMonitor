@@ -291,7 +291,7 @@ OFFICIAL_PATCH_NOTES_BY_TOPIC_ID = {
 def _official_patch_notes_url_for_topic(topic_url):
     """依論壇 Topic ID 或標題中的版本號，找出官方網站 PC 更新日誌。"""
     path = unquote(urlsplit(topic_url).path)
-    topic_match = re.search(r"/topic/(\\d+)-([^/]+)", path, re.IGNORECASE)
+    topic_match = re.search(r"/topic/(\d+)-([^/]+)", path, re.IGNORECASE)
     if not topic_match:
         return ""
 
@@ -301,7 +301,7 @@ def _official_patch_notes_url_for_topic(topic_url):
 
     # 支援標題中含明確分隔符的版本，例如 Hotfix 44.1.4。
     hotfix_match = re.search(
-        r"(?:熱修|hotfix)[^\\d]*(\\d+(?:[.-]\\d+){1,3})",
+        r"(?:熱修|hotfix)[^\d]*(\d+(?:[.-]\d+){1,3})",
         slug,
         re.IGNORECASE,
     )
@@ -311,7 +311,7 @@ def _official_patch_notes_url_for_topic(topic_url):
 
     # 論壇部分舊連結會把版本壓成數字，例如 4501 = 45.0.1。
     compact_match = re.search(
-        r"(?:熱修|hotfix)[^\\d]*(\\d{4,5})(?:$|[^\\d])",
+        r"(?:熱修|hotfix)[^\d]*(\d{4,5})(?:$|[^\d])",
         slug,
         re.IGNORECASE,
     )
@@ -321,7 +321,7 @@ def _official_patch_notes_url_for_topic(topic_url):
         return "https://www.warframe.com/en/patch-notes/pc/" + "-".join(version_parts)
 
     update_match = re.search(
-        r"(?:更新|update)[^\\d]*(\\d+(?:[.-]\\d+){0,2})",
+        r"(?:更新|update)[^\d]*(\d+(?:[.-]\d+){0,2})",
         slug,
         re.IGNORECASE,
     )
