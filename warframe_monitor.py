@@ -13,7 +13,11 @@ from dotenv import load_dotenv
 load_dotenv()
 
 import feedparser
-from warframe_summary import (\n    summarize_warframe,\n    normalize_warframe_summary_language,\n    _has_untranslated_english_prose,\n)
+from warframe_summary import (
+    summarize_warframe,
+    normalize_warframe_summary_language,
+    _has_untranslated_english_prose,
+)
 from discord_sender import send_discord, test_discord_webhook
 
 
