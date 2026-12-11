@@ -32,6 +32,8 @@ GEMINI_REQUEST_TIMEOUT = 45
 LOCALIZED_TERM_REPLACEMENTS = [
     ("Mainline 主線更新", "主線更新"),
     ("Mainline update", "主線更新"),
+    ("Update 45", "更新 45"),
+    ("TennoGen: 桃源", "TennoGen：桃源"),
     ("Rank 5 (Blockbuster)", "等級 5（巨星）"),
     ("桃源 Brysko Bundle", "桃源 Brysko 組合包"),
     ("桃源 Arsenal Bundle", "桃源軍械庫組合包"),
