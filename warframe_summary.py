@@ -34,6 +34,12 @@ LOCALIZED_TERM_REPLACEMENTS = [
     ("Mainline update", "主線更新"),
     ("Update 45", "更新 45"),
     ("TennoGen: 桃源", "TennoGen：桃源"),
+    ("Perita Rebellion", "佩麗塔叛亂"),
+    ("Initiative Fragments", "先機碎片"),
+    ("Worldseeders' Oasis", "種世者綠洲"),
+    ("Archgun", "Archwing 槍械"),
+    ("Archmelee", "Archwing 近戰武器"),
+    ("Ante", "前注"),
     ("Rank 5 (Blockbuster)", "等級 5（巨星）"),
     ("桃源 Brysko Bundle", "桃源 Brysko 組合包"),
     ("桃源 Arsenal Bundle", "桃源軍械庫組合包"),
@@ -143,6 +149,7 @@ def normalize_warframe_summary_language(summary):
     result = re.sub(r"佩麗塔（佩麗塔）|佩麗塔\(佩麗塔\)", "佩麗塔", result)
     result = re.sub(r"位元幣貨幣", "位元幣", result)
     result = re.sub(r"桃源傷害傷害", "桃源傷害", result)
+    result = re.sub(r"世界播種者綠洲", "種世者綠洲", result)
     # 中文句子不需要在中文字詞之間保留英文空格。
     result = re.sub(r"(?<=[\u3400-\u4dbf\u4e00-\u9fff])\s+(?=[\u3400-\u4dbf\u4e00-\u9fff])", "", result)
     return result
