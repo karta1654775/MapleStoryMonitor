@@ -19,9 +19,9 @@ REQUIRED_SECTIONS = [
 ]
 
 # 文章分段大小；大型改版每段獨立讀取，再彙整。
-CHUNK_SIZE_CHARS = 56000
+CHUNK_SIZE_CHARS = 42000
 MULTI_PASS_THRESHOLD = 65000
-CHUNK_OUTPUT_TOKENS = 8192
+CHUNK_OUTPUT_TOKENS = 6000
 FINAL_OUTPUT_TOKENS = 8192
 SINGLE_OUTPUT_TOKENS = 6500
 MAX_PARALLEL_CHUNKS = 1
@@ -84,7 +84,7 @@ def build_warframe_prompt(title, body, url):
 
 【貼文資訊】
 標題：{title}
-官方論壇來源：{url}
+來源網址（僅供辨識；摘要正文不要輸出）：{url}
 
 【官方論壇原文】
 {body}
@@ -107,7 +107,7 @@ def build_warframe_prompt(title, body, url):
 
 🔗 更多資訊
 - 列出原文提到的已知問題、回報討論串、補償代碼或其他重要連結。
-- 至少附上本篇官方論壇來源：{url}
+- 不要在摘要正文附上官方來源網址；Discord 發送器會在結尾統一附加一次。
 
 【完整性規則】
 1. 重要玩法、功能、機制、數值、獎勵、限制與重大修正不可漏掉。
@@ -125,22 +125,39 @@ def build_chunk_inventory_prompt(title, url, chunk, index, total):
 
 【公告】
 {title}
-官方論壇來源：{url}
+來源網址（僅供辨識；摘要正文不要輸出）：{url}
 
 【原文第 {index}/{total} 段】
 {chunk}
 
 【快速盤點規則】
-- 這是中間盤點，不是最終懶人包；只輸出有實際玩家影響的更新項目，避免逐字改寫。
-- 新玩法、任務、地圖、系統、戰甲、武器、Mod、敵人、掉落、獎勵及平台改動都要保留。
-- 數字、百分比、倍率、持續時間、成本、冷卻、觸發條件與適用對象必須保留。
-- 修正項目優先保留任務流程、獎勵、進度、崩潰、卡死、效能、連線、技能／裝備異常與可利用漏洞；相似的視覺、文字、UI 小修正可合併成一點。
-- 不同功能的重大修正不可混成空泛一句；英文專有名詞照原文保留。
-- 不要重複標題、解釋或開場白；用精簡條列盤點，控制篇幅，讓後續整合能完整呈現所有重要資訊。
+- 這是中間盤點，不是最終懶人包；必須完整盤點本段實際出現的玩家可感知變更，不可只選最吸睛的前幾項。
+- 依本段內容分門別類盤點：任務與解鎖條件、星圖／區域／樞紐、任務類型與賞金、玩法系統與小遊戲、集團／聲望／貨幣／資源、戰甲／武器／Prime Access、傷害／Mod／賦能／增幅器、商店／外觀／裝飾、品質改善、效能最佳化及 Bug 修正。
+- 大型主線更新要特別注意：不同區域、每種新任務、每個新系統、各集團的解鎖／聲望方式、全部新增裝備類別、傷害機制、經濟與限制條件，都不可被「新增大量內容」一筆帶過。
+- 有明確名稱的戰甲、武器、敵人、任務、集團、Mod、賦能、貨幣、獎勵及商店組合包，盡量逐項保留名稱；可以分類，但不能遺漏整個類別。
+- 數字、百分比、倍率、等級、持續時間、成本、冷卻、掉落來源、解鎖階級、觸發條件、適用範圍與例外必須保留。
+- 修正項目要保留「問題情境＋修正結果」；任務流程、主機遷移、獎勵、進度、崩潰、卡死、效能、連線、技能／裝備異常不可合併成空泛一句。相似的純視覺／文字小修正才可合併。
+- 只根據本段原文；未出現的分類不要自行補內容。不可把同一項重複盤點。
+- 不要輸出來源網址；最終 Discord 發送器會統一附上一條官方公告連結。
 """
 
 
-def _validate_warframe_summary(summary):
+def _section_bullet_count(summary, heading):
+    """計算指定區塊的第一層條列數，不把第二層子項目灌入數量。"""
+    start = summary.find(heading)
+    if start < 0:
+        return 0
+    start += len(heading)
+    next_positions = [
+        summary.find(next_heading, start)
+        for next_heading in REQUIRED_SECTIONS
+        if next_heading != heading and summary.find(next_heading, start) >= 0
+    ]
+    end = min(next_positions) if next_positions else len(summary)
+    return sum(1 for line in summary[start:end].splitlines() if line.startswith("- "))
+
+
+def _validate_warframe_summary(summary, title="", source_length=0):
     if not summary:
         return False
     if not all(section in summary for section in REQUIRED_SECTIONS):
@@ -162,6 +179,24 @@ def _validate_warframe_summary(summary):
         section_text = summary[start:end]
         if not any(line.strip().startswith(("-", "•", "・")) for line in section_text.splitlines()):
             return False
+
+    # 大型 Mainline 不能只靠四個標題及少量條列就被判定完整。
+    if title and _is_major_update_title(title) and source_length >= MULTI_PASS_THRESHOLD:
+        required_bullets = {
+            "📌 重點摘要": 7,
+            "⚖️ 改動與調整": 8,
+            "🐛 修正的問題": 6,
+            "🔗 更多資訊": 1,
+        }
+        if len(summary.strip()) < 2200:
+            print(f"大型更新摘要過短：{len(summary.strip())}/2200 字元。", flush=True)
+            return False
+        for heading, minimum in required_bullets.items():
+            actual = _section_bullet_count(summary, heading)
+            if actual < minimum:
+                print(f"大型更新區塊條列不足：{heading} {actual}/{minimum}。", flush=True)
+                return False
+
     return True
 
 
@@ -176,6 +211,23 @@ def _build_final_from_inventory(title, inventory, url):
 
 【全文逐段盤點資料】
 {inventory}
+
+【大型 Mainline 更新專用覆蓋清單】
+若標題為「更新 N」或 Mainline 主線更新，請逐項對照盤點資料，確認原文有提及的類別都已整理，不能因篇幅長而略過後半篇：
+1. 主線任務：前置條件、任務長度、開始方式、完成獎勵及解鎖內容。
+2. 新星圖與區域：每個可玩區域、樞紐、移動方式、任務、解鎖階級、敵人等級、鋼鐵之路、裂縫任務及進入限制。
+3. 新任務與玩法：逐區整理任務類型、刺殺頭目、賞金、調查／偵探系統、挑戰／升級系統、夜間漫步及卡牌／小遊戲。
+4. 集團與經濟：集團名稱、聲望取得與用途、商人、貨幣、資源、兌換、掉落、舊資源處理及限制。
+5. 戰甲與裝備：新戰甲、所有新武器種類、Prime Access、武器／戰甲改動及取得方式。
+6. 戰鬥系統：新傷害類型、組合方式、異常狀態效果、Mod、賦能、增幅器及 IPS／傷害 Mod 重製。
+7. 其他新增：Honoria、Captura、Somachord、TennoGen、商城組合包、裝飾、外觀與其他新增。
+8. 品質改善與修正：效能、連線、配對、任務流程、獎勵、戰甲技能、武器、Mod、同伴、介面、外觀及崩潰／指令碼錯誤。
+
+【大型更新篇幅要求】
+- 重點摘要至少 7 個具體要點。
+- 改動與調整至少 8 個第一層條列，可用粗體子標題分組。
+- 修正的問題至少 6 個具體條列，依任務、戰甲／裝備、效能、介面等分類。
+- 大型更新摘要可以較長；Discord 發送器會自動分段，不要為了塞進單則訊息刪除重要資訊。
 
 【固定輸出格式：四個區塊不可缺少】
 
@@ -195,7 +247,7 @@ def _build_final_from_inventory(title, inventory, url):
 
 🔗 更多資訊
 - 列出重要回報／已知問題／補償代碼／官方相關連結。
-- 附上官方論壇原文：{url}
+- 不要在摘要正文附上官方來源網址；Discord 發送器會在結尾統一附加一次。
 
 【硬性要求】
 1. 只使用上方逐段盤點提供的內容；不得新增未出現的資訊。
@@ -211,13 +263,15 @@ def _repair_prompt(title, source_text, url, previous):
 必須完整輸出四個區塊，並讓每區至少有一個條列；不可輸出不完整的半成品。
 
 標題：{title}
-官方論壇來源：{url}
+來源網址（僅供辨識；摘要正文不要輸出）：{url}
 
 【原始依據／逐段盤點】
 {source_text}
 
 【上一版僅供辨認遺漏，不可當作唯一依據】
 {(previous or "")[:8000]}
+
+大型主線更新須比熱修更完整：重點摘要至少 7 點、改動與調整至少 8 點、修正至少 6 點；涵蓋任務解鎖、新星圖與區域、各任務類型、集團與經濟、戰甲／武器、傷害／Mod／賦能、商店外觀、效能與各類修正。保留名稱、數字、限制及取得方式；Discord 會自動分段，不要刻意壓短。
 
 格式：
 📌 重點摘要
@@ -230,7 +284,7 @@ def _repair_prompt(title, source_text, url, previous):
 - 重要功能性修正；純視覺同類項目可合併
 
 🔗 更多資訊
-- 重要連結與官方論壇原文：{url}
+- 列出已知問題或其他重要資訊；不要在摘要正文貼官方來源網址。
 
 完整性比短字數重要；不要捏造，不要只列前幾項。
 """
@@ -319,7 +373,7 @@ def summarize_warframe(title, body, url):
             )
             print(f"Warframe 摘要使用模型：{model_used}", flush=True)
 
-        if _validate_warframe_summary(result):
+        if _validate_warframe_summary(result, title=title, source_length=len(body)):
             print(
                 f"Warframe 摘要完整性檢查通過：{len(result)} 字元；"
                 f"總耗時 {time.monotonic() - started:.1f} 秒。",
@@ -336,7 +390,7 @@ def summarize_warframe(title, body, url):
         )
         print(f"Warframe 重整摘要模型：{repair_model}", flush=True)
 
-        if _validate_warframe_summary(repaired):
+        if _validate_warframe_summary(repaired, title=title, source_length=len(body)):
             print(
                 f"Warframe 重整後完整性檢查通過：{len(repaired)} 字元；"
                 f"總耗時 {time.monotonic() - started:.1f} 秒。",
