@@ -33,6 +33,10 @@ LOCALIZED_TERM_REPLACEMENTS = [
     ("Mainline 主線更新", "主線更新"),
     ("Mainline update", "主線更新"),
     ("Rank 5 (Blockbuster)", "等級 5（巨星）"),
+    ("Omnia 裂縫", "全紀裂縫"),
+    ("Jeldrin 與 Zoff", "潔琳與卓芙"),
+    ("鋼鐵之道", "鋼韌之道"),
+    ("Rank 5", "等級 5"),
     ("Sensate Tau", "桃源傷害"),
     ("IPS Mods", "衝擊、穿刺、切割（IPS）Mod"),
     ("IPS Mod", "衝擊、穿刺、切割（IPS）Mod"),
@@ -91,6 +95,9 @@ LOCALIZED_TERM_REPLACEMENTS = [
     ("Vondar", "萬達"),
     ("Dabormu", "達伯穆"),
     ("Natahgasa", "娜塔咖薩"),
+    ("Credits", "現金"),
+    ("Kuva", "赤毒"),
+    ("Mainline", "主線"),
     ("Impact", "衝擊"),
     ("Puncture", "穿刺"),
     ("Slash", "切割"),
@@ -121,8 +128,9 @@ def normalize_warframe_summary_language(summary):
     # 修正中英混寫常見的重複譯名與術語空格。
     result = re.sub(r"焚市（焚市）|焚市\(焚市\)", "焚市", result)
     result = re.sub(r"佩麗塔（佩麗塔）|佩麗塔\(佩麗塔\)", "佩麗塔", result)
-    result = re.sub(r"桃源\s+(星系|星圖|傷害|鋼韌之道|全紀裂縫)", r"桃源\1", result)
     result = re.sub(r"位元幣貨幣", "位元幣", result)
+    # 中文句子不需要在中文字詞之間保留英文空格。
+    result = re.sub(r"(?<=[\u3400-\u4dbf\u4e00-\u9fff])\s+(?=[\u3400-\u4dbf\u4e00-\u9fff])", "", result)
     return result
 
 
