@@ -171,7 +171,14 @@ def _has_untranslated_english_prose(summary):
         line = re.sub(r"\[[^\]]+\]\([^)]+\)", "", line)
         words = re.findall(r"\b[A-Za-z]+(?:['’][A-Za-z]+)?\b", line.lower())
         cjk_count = len(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff]", line))
-        if len(words) >= 4 and len(set(words) & markers) > 0 and cjk_count < 8:
+        common_words = len(set(words) & markers)
+        # 第一條攔截完整英文句；第二條也攔截「中文開頭 + 大段英文敘述」，
+        # 但不會因 Brysko、Prime Resurgence、Sentient 等專有名稱而誤判。
+        looks_like_english_prose = (
+            (len(words) >= 4 and common_words >= 1 and cjk_count < 8)
+            or (len(words) >= 6 and common_words >= 2 and cjk_count < 24)
+        )
+        if looks_like_english_prose:
             print(f"摘要仍含英文敘述，需重新翻譯：{raw_line[:120]}", flush=True)
             return True
     return False
