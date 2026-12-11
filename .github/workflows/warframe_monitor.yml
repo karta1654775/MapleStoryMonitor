@@ -54,7 +54,7 @@ jobs:
       WARFRAME_RSS_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/.xml
       WARFRAME_FORUM_LISTING_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/
       WARFRAME_MAX_NEW_PER_RUN: "10"
-      RUN_MODE: ${{ github.event_name == 'push' && 'test-discord' || inputs.mode || 'normal' }}
+      RUN_MODE: ${{ github.event_name == 'push' && 'replay-file' || inputs.mode || 'normal' }}
       WARFRAME_SELECTED_TOPICS: ${{ inputs.topic_urls }}
 
     steps:
