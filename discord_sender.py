@@ -1,5 +1,9 @@
 import os
+import re
+import html
 import time
+from urllib.parse import unquote, urlsplit
+
 import requests
 
 
@@ -18,6 +22,89 @@ def get_webhook(category):
 DISCORD_CONTENT_LIMIT = 2000
 # Leave a safety margin for Unicode supplementary characters and Discord's validation.
 DISCORD_SAFETY_MARGIN = 32
+
+
+def _source_url_identity(url, category=""):
+    """Build a comparison key that ignores tracking params and URL percent-encoding."""
+    value = html.unescape((url or "").strip().strip("<>"))
+    try:
+        parsed = urlsplit(value)
+        host = (parsed.netloc or "").lower().removeprefix("www.")
+        path = unquote(parsed.path or "").rstrip("/")
+        if category == "warframe" and host.endswith("warframe.com"):
+            match = re.search(r"/topic/(\d+)-", path, flags=re.IGNORECASE)
+            if match:
+                return ("warframe-topic", match.group(1))
+        return (host, path)
+    except Exception:
+        return ("", value)
+
+
+def _is_same_source_url(candidate, official_url, category=""):
+    candidate_key = _source_url_identity(candidate, category)
+    official_key = _source_url_identity(official_url, category)
+    return bool(candidate_key[0]) and candidate_key == official_key
+
+
+def _remove_duplicate_official_link(summary, official_url, category=""):
+    """Remove only links to this announcement; preserve unrelated helpful links."""
+    text = (summary or "").strip()
+    if not text or not official_url:
+        return text
+
+    removed = 0
+    markdown_pattern = re.compile(
+        r"\[([^\]]*)\]\((https?://[^)\s]+)(?:\s+[^)]*)?\)",
+        flags=re.IGNORECASE,
+    )
+
+    def replace_markdown(match):
+        nonlocal removed
+        if _is_same_source_url(match.group(2), official_url, category):
+            removed += 1
+            return ""
+        return match.group(0)
+
+    text = markdown_pattern.sub(replace_markdown, text)
+
+    def replace_plain(match):
+        nonlocal removed
+        candidate = match.group(0).rstrip(".,;，。！？、")
+        if _is_same_source_url(candidate, official_url, category):
+            removed += 1
+            return ""
+        return match.group(0)
+
+    text = re.sub(r"https?://[^\s<>()\]]+", replace_plain, text, flags=re.IGNORECASE)
+
+    def replace_angle(match):
+        nonlocal removed
+        if _is_same_source_url(match.group(1), official_url, category):
+            removed += 1
+            return ""
+        return match.group(0)
+
+    text = re.sub(r"<(https?://[^>]+)>", replace_angle, text, flags=re.IGNORECASE)
+
+    lines = []
+    source_only_labels = {
+        "官方公告", "官方公告原文", "官方論壇", "官方論壇原文",
+        "官方論壇來源", "官方來源", "原文連結", "來源連結",
+        "官方連結", "完整公告", "source", "official announcement",
+    }
+    for line in text.splitlines():
+        label = line.strip()
+        label = re.sub(r"^[\s>*•\-🔗📎]+", "", label)
+        label = re.sub(r"[*_\x60]", "", label)
+        label = label.strip(" \t:：-")
+        if label.lower() in source_only_labels:
+            continue
+        lines.append(line.rstrip())
+
+    cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    if removed:
+        print(f"已從 {category} 摘要移除 {removed} 個重複的官方來源連結；保留訊息結尾單一連結。")
+    return cleaned
 
 
 def _discord_length(text):
@@ -169,7 +256,7 @@ def send_discord(category, title, summary, url, image_url=None):
     }
     label = labels.get(category, "📢 新公告")
     title = (title or "未命名公告").strip()
-    summary = (summary or "").strip()
+    summary = _remove_duplicate_official_link(summary, url, category)
     if not summary:
         print(f"{category} 摘要為空，取消 Discord 發送。")
         return False
