@@ -27,6 +27,107 @@ SINGLE_OUTPUT_TOKENS = 6500
 MAX_PARALLEL_CHUNKS = 1
 GEMINI_REQUEST_TIMEOUT = 45
 
+# 官方繁中論壇已提供譯名的術語，摘要不得退回英文版名稱。
+# 長詞組先替換，避免短詞組先命中造成部分替換。
+LOCALIZED_TERM_REPLACEMENTS = [
+    ("Kuva Siphon", "赤毒虹吸器"),
+    ("Kuva Flood", "赤毒洪潮"),
+    ("Kuva Survival", "赤毒生存"),
+    ("Fornax Alliance Syndicate", "焚市聯盟集團"),
+    ("Cleaving Glaive Syndicate", "劈裂戟集團"),
+    ("Sandstorm Survival", "沙暴生存"),
+    ("Engineer Defense", "工程防禦"),
+    ("Ancient Thumper", "遠古重擊者"),
+    ("Jeldrin & Zoff", "潔琳與卓芙"),
+    ("Omnia Fissures", "全紀裂縫"),
+    ("Origin System", "始源星系"),
+    ("Steel Path", "鋼韌之道"),
+    ("Prime Legends", "Prime 傳奇"),
+    ("Jade Shadows Arcane Collection", "《翠玉遺影》賦能收藏"),
+    ("On Call Crew", "隨叫隨到的船員"),
+    ("Hunter Synergy", "獵者 協力"),
+    ("Primary Compression", "主要壓縮"),
+    ("Dual Zoren Prime", "佐倫雙斧 Prime"),
+    ("Cedo Prime", "席多 Prime"),
+    ("Dabormu Tonfas", "達伯穆拐刃"),
+    ("Rain & Shine", "雨晴"),
+    ("Three-Eyed Jester", "三眼小丑"),
+    ("Jordas Golem", "Jordas 魔像"),
+    ("Tau Star Chart", "桃源星圖"),
+    ("Tau System", "桃源星系"),
+    ("Tau Steel Path", "桃源鋼韌之道"),
+    ("Tau damage", "桃源傷害"),
+    ("Tau Mods", "桃源傷害 Mod"),
+    ("K-Drive", "K 式懸浮板"),
+    ("Necramech", "亡骸機甲"),
+    ("Atomicycle", "原拓密重機"),
+    ("Somachord", "身心和弦琴"),
+    ("Moonflesh", "月肉體"),
+    ("Nightwalk", "夜間漫步"),
+    ("Ringway", "環道"),
+    ("Fornax Alliance", "焚市聯盟"),
+    ("Cleaving Glaive", "劈裂戟"),
+    ("Racket", "追討"),
+    ("Mayhem", "搗毀"),
+    ("Void Cascade", "虛空連崩"),
+    ("Exterminate", "殲滅"),
+    ("Harvest", "花粉採收"),
+    ("Convoy", "車隊護送"),
+    ("Survival", "生存"),
+    ("Spy", "間諜"),
+    ("Bits", "位元幣"),
+    ("Bind", "束縛"),
+    ("Marrow", "鑽鑿"),
+    ("Rend", "撕裂"),
+    ("Riven", "裂罅"),
+    ("Vondar", "萬達"),
+    ("Dabormu", "達伯穆"),
+    ("Fornax", "焚市"),
+    ("Perita", "佩麗塔"),
+    ("Tau", "桃源"),
+]
+
+TRADITIONAL_CHINESE_LANGUAGE_RULES = """【輸出語言與官方在地化規則（硬性要求）】
+- 摘要的敘述、標題及條列說明一律使用臺灣繁體中文；不得直接貼上英文句子、英文段落或英文版任務清單。
+- 來源是繁體中文官方論壇，遇到已提供繁中譯名的地區、任務、玩法、集團、貨幣、系統與傷害名稱，必須沿用官方繁中用語，不可改回英文。
+- 常見對照：桃源星系（Tau System）、焚市（Fornax）、佩麗塔（Perita）、始源星系（Origin System）、追討（Racket）、搗毀（Mayhem）、潔琳與卓芙、虛空連崩（Void Cascade）、間諜（Spy）、生存（Survival）、殲滅（Exterminate）、沙暴生存（Sandstorm Survival）、花粉採收（Harvest）、工程防禦（Engineer Defense）、車隊護送（Convoy）、遠古重擊者（Ancient Thumper）、鋼韌之道（Steel Path）、全紀裂縫（Omnia Fissures）、夜間漫步（Nightwalk）、環道（Ringway）、焚市聯盟集團、劈裂戟集團、位元幣、赤毒虹吸器、赤毒洪潮、赤毒生存、束縛／鑽鑿／撕裂、K 式懸浮板、亡骸機甲、原拓密重機、隨叫隨到的船員、身心和弦琴、月肉體。
+- 角色、戰甲、武器、商品及官方未提供繁中譯名的專有名稱可保留英文（例如 Brysko、Kullervo Prime、Sentient、Tenno、Prime Access、Captura、TennoGen）；但必須放在繁體中文句子中，不能用英文敘述取代中文說明。
+- 英文縮寫或遊戲慣用詞（Mod、IPS、UI、VFX 等）可保留；其周圍的解釋仍須是繁體中文。
+- 輸出前檢查每個條列：若整句是英文，或已存在官方繁中譯名卻使用英文，必須先翻成官方繁中用語再輸出。
+"""
+
+
+def normalize_warframe_summary_language(summary):
+    """把已知官方繁中譯名套回摘要，避免模型／人工摘要退回英文任務或系統名稱。"""
+    result = str(summary or "")
+    for source, target in sorted(
+        LOCALIZED_TERM_REPLACEMENTS, key=lambda pair: len(pair[0]), reverse=True
+    ):
+        pattern = r"(?<![A-Za-z])" + re.escape(source) + r"(?![A-Za-z])"
+        result = re.sub(pattern, target, result, flags=re.IGNORECASE)
+    return result
+
+
+def _has_untranslated_english_prose(summary):
+    """攔截英文敘述句；英文專有名稱可保留，但不得整段照抄英文內容。"""
+    markers = {
+        "a", "an", "the", "and", "or", "but", "is", "are", "was", "were",
+        "be", "been", "being", "to", "of", "for", "from", "with", "without",
+        "in", "on", "at", "by", "as", "this", "that", "these", "those",
+        "you", "your", "they", "their", "we", "our", "can", "could", "will",
+        "would", "should", "must", "now", "new", "added", "fixed", "increased",
+        "decreased", "available", "when", "while", "after", "before", "also",
+    }
+    for raw_line in (summary or "").splitlines():
+        line = re.sub(r"https?://\\S+", "", raw_line)
+        line = re.sub(r"\\[[^\\]]+\\]\\([^)]+\\)", "", line)
+        words = re.findall(r"\\b[A-Za-z]+(?:['’][A-Za-z]+)?\\b", line.lower())
+        cjk_count = len(re.findall(r"[\\u3400-\\u4dbf\\u4e00-\\u9fff]", line))
+        if len(words) >= 4 and len(set(words) & markers) > 0 and cjk_count < 8:
+            print(f"摘要仍含英文敘述，需重新翻譯：{raw_line[:120]}", flush=True)
+            return True
+    return False
+
 
 def _split_long_text(text, limit):
     parts = []
@@ -81,6 +182,7 @@ def split_source_into_chunks(body, limit=CHUNK_SIZE_CHARS):
 def build_warframe_prompt(title, body, url):
     return f"""你是 Warframe 繁體中文官方論壇「更新日誌（PC）」的 Discord 懶人包整理助手。
 請把公告整理成玩家容易閱讀、資訊完整的懶人包。只根據原文，不推測、不加入外部資料。
+{TRADITIONAL_CHINESE_LANGUAGE_RULES}
 
 【貼文資訊】
 標題：{title}
@@ -122,6 +224,7 @@ def build_chunk_inventory_prompt(title, url, chunk, index, total):
     return f"""你是 Warframe 官方更新日誌的「逐段資訊盤點」助手。
 這是一篇大型更新公告的第 {index}/{total} 段。你只負責完整摘錄本段實際出現的更新項目，之後會把所有段落合併整理。
 只依據本段，不推測、不補充外部知識。
+{TRADITIONAL_CHINESE_LANGUAGE_RULES}
 
 【公告】
 {title}
@@ -164,6 +267,8 @@ def _validate_warframe_summary(summary, title="", source_length=0):
         return False
     if len(summary.strip()) < 180:
         return False
+    if _has_untranslated_english_prose(summary):
+        return False
 
     for index, heading in enumerate(REQUIRED_SECTIONS):
         start = summary.find(heading)
@@ -204,6 +309,7 @@ def _build_final_from_inventory(title, inventory, url):
     return f"""你是 Warframe 繁體中文官方論壇「更新日誌（PC）」的 Discord 懶人包總編輯。
 以下資料是同一篇大型更新公告逐段讀取後的完整資訊盤點。請把所有段落整合成一份完整懶人包。
 不可只挑前面幾段；必須同時檢查後段資料，將所有重要變更、數值與修正納入。
+{TRADITIONAL_CHINESE_LANGUAGE_RULES}
 
 【公告】
 {title}
@@ -261,6 +367,7 @@ def _build_final_from_inventory(title, inventory, url):
 def _repair_prompt(title, source_text, url, previous):
     return f"""請重新整理以下 Warframe 官方更新日誌摘要。上一版未通過完整性檢查。
 必須完整輸出四個區塊，並讓每區至少有一個條列；不可輸出不完整的半成品。
+{TRADITIONAL_CHINESE_LANGUAGE_RULES}
 
 標題：{title}
 來源網址（僅供辨識；摘要正文不要輸出）：{url}
@@ -332,6 +439,7 @@ def summarize_warframe(title, body, url):
     try:
         print(f"Warframe 原文長度：{len(body):,} 字元。", flush=True)
 
+        # 即使模型或來源保留英文任務名稱，也先套用繁中官方用語。
         if len(body) > MULTI_PASS_THRESHOLD:
             chunks = split_source_into_chunks(body)
             print(
@@ -365,6 +473,7 @@ def summarize_warframe(title, body, url):
                 final_prompt, max_output_tokens=FINAL_OUTPUT_TOKENS, max_models=2
             )
             print(f"Warframe 大型改版整合摘要模型：{model_used}", flush=True)
+            result = normalize_warframe_summary_language(result)
         else:
             source_for_final = body
             prompt = build_warframe_prompt(title, body, url)
@@ -372,6 +481,7 @@ def summarize_warframe(title, body, url):
                 prompt, max_output_tokens=SINGLE_OUTPUT_TOKENS, max_models=2
             )
             print(f"Warframe 摘要使用模型：{model_used}", flush=True)
+            result = normalize_warframe_summary_language(result)
 
         if _validate_warframe_summary(result, title=title, source_length=len(body)):
             print(
@@ -389,6 +499,7 @@ def summarize_warframe(title, body, url):
             max_models=1,
         )
         print(f"Warframe 重整摘要模型：{repair_model}", flush=True)
+        repaired = normalize_warframe_summary_language(repaired)
 
         if _validate_warframe_summary(repaired, title=title, source_length=len(body)):
             print(
