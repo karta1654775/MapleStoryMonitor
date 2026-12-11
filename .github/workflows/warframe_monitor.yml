@@ -67,8 +67,8 @@ jobs:
       WARFRAME_RSS_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/.xml
       WARFRAME_FORUM_LISTING_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/
       WARFRAME_MAX_NEW_PER_RUN: "10"
-      RUN_MODE: ${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, 'test: selected Warframe topic') && 'send-selected' || github.event_name == 'push' && 'replay-file' || inputs.mode || 'normal' }}
-      WARFRAME_SELECTED_TOPICS: ${{ inputs.topic_urls || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'test: selected Warframe topic') && 'https://forums.warframe.com/topic/1534662-%E3%80%8A%E4%B8%96%E5%A4%96%E6%A1%90%E6%BA%90%E3%80%8B%E2%94%80%E2%94%80%E6%9B%B4%E6%96%B0-45/') || '' }}
+      RUN_MODE: ${{ github.event_name == 'push' && 'send-selected' || inputs.mode || 'normal' }}
+      WARFRAME_SELECTED_TOPICS: ${{ inputs.topic_urls || 'https://forums.warframe.com/topic/1534662-%E3%80%8A%E4%B8%96%E5%A4%96%E6%A1%90%E6%BA%90%E3%80%8B%E2%94%80%E2%94%80%E6%9B%B4%E6%96%B0-45/' }}
       WARFRAME_SELECTED_TITLE: ${{ inputs.summary_title }}
       WARFRAME_SELECTED_SOURCE_BASIS: ${{ inputs.summary_source_basis }}
       WARFRAME_SELECTED_SUMMARY_OVERRIDE: ${{ inputs.summary_override }}
