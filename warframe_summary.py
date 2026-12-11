@@ -113,7 +113,7 @@ def normalize_warframe_summary_language(summary):
     # 修正中英混寫常見的重複譯名與術語空格。
     result = re.sub(r"焚市（焚市）|焚市\(焚市\)", "焚市", result)
     result = re.sub(r"佩麗塔（佩麗塔）|佩麗塔\(佩麗塔\)", "佩麗塔", result)
-    result = re.sub(r"桃源\s+(星系|星圖|傷害|鋼韌之道|全紀裂縫)", r"桃源\\1", result)
+    result = re.sub(r"桃源\s+(星系|星圖|傷害|鋼韌之道|全紀裂縫)", r"桃源\1", result)
     result = re.sub(r"位元幣貨幣", "位元幣", result)
     return result
 
@@ -129,10 +129,10 @@ def _has_untranslated_english_prose(summary):
         "decreased", "available", "when", "while", "after", "before", "also",
     }
     for raw_line in (summary or "").splitlines():
-        line = re.sub(r"https?://\\S+", "", raw_line)
-        line = re.sub(r"\\[[^\\]]+\\]\\([^)]+\\)", "", line)
-        words = re.findall(r"\\b[A-Za-z]+(?:['’][A-Za-z]+)?\\b", line.lower())
-        cjk_count = len(re.findall(r"[\\u3400-\\u4dbf\\u4e00-\\u9fff]", line))
+        line = re.sub(r"https?://\S+", "", raw_line)
+        line = re.sub(r"\[[^\]]+\]\([^)]+\)", "", line)
+        words = re.findall(r"\b[A-Za-z]+(?:['’][A-Za-z]+)?\b", line.lower())
+        cjk_count = len(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff]", line))
         if len(words) >= 4 and len(set(words) & markers) > 0 and cjk_count < 8:
             print(f"摘要仍含英文敘述，需重新翻譯：{raw_line[:120]}", flush=True)
             return True
