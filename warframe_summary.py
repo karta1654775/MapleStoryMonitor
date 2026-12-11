@@ -33,6 +33,17 @@ LOCALIZED_TERM_REPLACEMENTS = [
     ("Mainline 主線更新", "主線更新"),
     ("Mainline update", "主線更新"),
     ("Rank 5 (Blockbuster)", "等級 5（巨星）"),
+    ("桃源 Brysko Bundle", "桃源 Brysko 組合包"),
+    ("桃源 Arsenal Bundle", "桃源軍械庫組合包"),
+    ("桃源 Complete Collection", "桃源完整組合包"),
+    ("Koumei Enshoujo Collection", "Koumei 緣障女組合包"),
+    ("TennoGen: Tau", "TennoGen：桃源"),
+    ("Operator／Drifter", "指揮官／漂泊者"),
+    ("Operator/Drifter", "指揮官／漂泊者"),
+    ("Operator", "指揮官"),
+    ("Drifter", "漂泊者"),
+    ("Dojo", "道場"),
+    ("桃源傷害傷害", "桃源傷害"),
     ("Omnia 裂縫", "全紀裂縫"),
     ("Jeldrin 與 Zoff", "潔琳與卓芙"),
     ("鋼鐵之道", "鋼韌之道"),
@@ -129,6 +140,7 @@ def normalize_warframe_summary_language(summary):
     result = re.sub(r"焚市（焚市）|焚市\(焚市\)", "焚市", result)
     result = re.sub(r"佩麗塔（佩麗塔）|佩麗塔\(佩麗塔\)", "佩麗塔", result)
     result = re.sub(r"位元幣貨幣", "位元幣", result)
+    result = re.sub(r"桃源傷害傷害", "桃源傷害", result)
     # 中文句子不需要在中文字詞之間保留英文空格。
     result = re.sub(r"(?<=[\u3400-\u4dbf\u4e00-\u9fff])\s+(?=[\u3400-\u4dbf\u4e00-\u9fff])", "", result)
     return result
