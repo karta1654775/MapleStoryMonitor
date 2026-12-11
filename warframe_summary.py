@@ -34,6 +34,7 @@ LOCALIZED_TERM_REPLACEMENTS = [
     ("Mainline update", "主線更新"),
     ("Update 45", "更新 45"),
     ("TennoGen: 桃源", "TennoGen：桃源"),
+    ("佩麗塔 Rebellion", "佩麗塔叛亂"),
     ("Perita Rebellion", "佩麗塔叛亂"),
     ("Initiative Fragments", "先機碎片"),
     ("Worldseeders' Oasis", "種世者綠洲"),
