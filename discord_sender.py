@@ -88,9 +88,9 @@ def _remove_duplicate_official_link(summary, official_url, category=""):
 
     lines = []
     source_only_labels = {
-        "官方公告", "官方公告原文", "官方論壇", "官方論壇原文",
-        "官方論壇來源", "官方來源", "原文連結", "來源連結",
-        "官方連結", "完整公告", "source", "official announcement",
+        "官方公告", "官方公告原文", "官方公告連結", "官方論壇", "官方論壇原文",
+        "官方論壇來源", "官方來源", "來源", "來源網址", "來源連結", "原文連結",
+        "官方連結", "官方論壇連結", "完整公告", "source", "official announcement",
     }
     for line in text.splitlines():
         label = line.strip()
