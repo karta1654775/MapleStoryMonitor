@@ -555,24 +555,41 @@ def run_once():
 
 
 def run_simulate():
-    """從指定的繁中 PC 更新日誌 RSS 取得最新一篇，送出測試但不修改 seen。"""
-    print("\n=== 模擬模式：以繁中「更新日誌（PC）」RSS 最新一篇測試（不修改 seen.json） ===")
+    """優先從繁中 PC 更新日誌分類頁取得最新公告，成功發送測試但不修改 seen。"""
+    print("\n=== 模擬模式：以繁中「更新日誌（PC）」分類頁最新公告測試（不修改 seen.json） ===")
 
+    item = None
     try:
-        # get_new_topics returns oldest -> newest; the final item is the latest.
-        topics = get_new_topics(set())
+        # Invision 論壇分類頁預設依最新發文排序，第一個主題即最新公告。
+        topics = get_forum_listing_topics()
+        if topics:
+            item = topics[0]
+            print(f"[SIMULATE-SOURCE] 使用繁中官方分類頁，解析到 {len(topics)} 篇主題。")
     except Exception as error:
-        print(f"繁中論壇 RSS/列表讀取失敗：{error}")
-        topics = []
+        print(f"繁中官方分類頁讀取失敗，改用 RSS 備援：{error}")
 
-    if not topics:
-        print("繁中論壇沒有抓到可測試的更新日誌。")
+    if item is None:
+        try:
+            topics = get_new_topics(set())
+            if topics:
+                # get_new_topics returns oldest -> newest; the final item is latest.
+                item = topics[-1]
+                print("[SIMULATE-SOURCE] 分類頁不可用，改用繁中 RSS 備援。")
+        except Exception as error:
+            print(f"繁中論壇 RSS/列表讀取失敗：{error}")
+
+    if item is None:
+        print("[SIMULATE-FAILED] 分類頁與 RSS 均無法取得公告；本次沒有發送。")
         return False
 
-    item = topics[-1]
-    print(f"[SIMULATE] {item['title']}\n{item['url']}")
-    print(f"RSS 內文長度：{len(item.get('content', '') or '')} 字元。")
-    return _process_topic(item, load_seen(), update_seen=False)
+    print(f"[SIMULATE] {item['title']}\\n{item['url']}")
+    print(f"列表摘要長度：{len(item.get('content', '') or '')} 字元。")
+    sent = _process_topic(item, load_seen(), update_seen=False)
+    if not sent:
+        print("[SIMULATE-FAILED] 公告讀取、摘要或 Discord 發送未成功。")
+    else:
+        print("[SIMULATE-SENT] 測試公告已發送；seen.json 未修改。")
+    return sent
 
 
 def parse_selected_topic_urls(raw_value):
@@ -793,7 +810,8 @@ def main():
         return
 
     if "--simulate" in sys.argv:
-        run_simulate()
+        if not run_simulate():
+            raise SystemExit(1)
         return
 
     print("請使用 --scan-once 正常掃描、--send-pending 補發未讀公告、--simulate 測試最新一篇、--send-selected 發送指定多篇，或 --replay-file 依清單補發。")

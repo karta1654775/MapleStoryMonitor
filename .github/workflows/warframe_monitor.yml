@@ -29,7 +29,8 @@ on:
       - ".github/workflows/warframe_monitor.yml"
 
   schedule:
-    - cron: "*/15 * * * *"
+    - cron: "7/15 * * * *"
+      timezone: "Asia/Taipei"
 
 permissions:
   contents: write
