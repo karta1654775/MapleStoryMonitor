@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 import feedparser
-from warframe_summary import summarize_warframe
+from warframe_summary import summarize_warframe, normalize_warframe_summary_language
 from discord_sender import send_discord, test_discord_webhook
 
 
@@ -647,8 +647,8 @@ def parse_selected_topic_urls(raw_value):
 
 
 def _validate_manual_summary(summary, source_basis):
-    """驗證人工核對摘要，避免空白、短文或缺乏來源依據的內容被發送。"""
-    summary = (summary or "").strip()
+    """驗證人工核對摘要，並套用繁中官方譯名後才可發送。"""
+    summary = normalize_warframe_summary_language((summary or "").strip())
     source_basis = (source_basis or "").strip()
     required_sections = ("📌 重點摘要", "⚖️ 改動與調整", "🐛 修正的問題", "🔗 更多資訊")
     if not all(section in summary for section in required_sections):
@@ -799,7 +799,8 @@ def run_replay_file(path=DEFAULT_REPLAY_FILE):
                 source_basis = str(item.get("source_basis") or "").strip()
 
                 if summary:
-                    # A manually reviewed summary avoids a second LLM translation pass.
+                    # 人工摘要也套用繁中官方術語正規化，避免舊資料再次以英文任務名稱發送。
+                    summary = normalize_warframe_summary_language(summary)
                     if not all(section in summary for section in required_sections):
                         raise RuntimeError("人工摘要缺少必要區塊")
                     cjk = _traditional_chinese_char_count(summary)
