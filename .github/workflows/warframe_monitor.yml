@@ -14,6 +14,7 @@ on:
           - send-pending
           - send-selected
           - replay-file
+          - test-discord
       topic_urls:
         description: "指定要發送的官方論壇公告網址；可一次貼上多篇，以換行、空白、逗號或分號分隔"
         required: false
@@ -53,7 +54,7 @@ jobs:
       WARFRAME_RSS_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/.xml
       WARFRAME_FORUM_LISTING_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/
       WARFRAME_MAX_NEW_PER_RUN: "10"
-      RUN_MODE: ${{ github.event_name == 'push' && 'replay-file' || inputs.mode || 'normal' }}
+      RUN_MODE: ${{ github.event_name == 'push' && startsWith(github.event.head_commit.message, 'test: warframe webhook') && 'test-discord' || github.event_name == 'push' && 'replay-file' || inputs.mode || 'normal' }}
       WARFRAME_SELECTED_TOPICS: ${{ inputs.topic_urls }}
 
     steps:
@@ -100,6 +101,10 @@ jobs:
             replay-file)
               echo "=== 依 warframe_replay.json 逐篇補發指定公告 ==="
               python warframe_monitor.py --replay-file warframe_replay.json
+              ;;
+            test-discord)
+              echo "=== 僅測試 Warframe Discord Webhook；不抓公告、不執行 Gemini ==="
+              python warframe_monitor.py --test-discord
               ;;
             *)
               python warframe_monitor.py --scan-once

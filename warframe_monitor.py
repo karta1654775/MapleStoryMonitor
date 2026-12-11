@@ -14,7 +14,7 @@ load_dotenv()
 
 import feedparser
 from warframe_summary import summarize_warframe
-from discord_sender import send_discord
+from discord_sender import send_discord, test_discord_webhook
 
 
 BASE_URL = "https://forums.warframe.com"
@@ -592,6 +592,24 @@ def run_simulate():
     return sent
 
 
+
+def run_discord_test():
+    """獨立驗證 Discord Webhook；不讀取公告、不呼叫 Gemini、不修改 seen。"""
+    timestamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+    message = (
+        "🧪 **Warframe Discord Webhook 測試**\\n"
+        "這是一則由 GitHub Actions 觸發的連線測試訊息。\\n"
+        "用途：確認 Discord 是否成功建立訊息；不代表官方公告來源或 simulate 已修復。\\n"
+        f"執行時間：{timestamp}"
+    )
+    ok = test_discord_webhook("warframe", message)
+    if ok:
+        print("[WEBHOOK-TEST-SENT] Discord 已確認建立測試訊息。")
+    else:
+        print("[WEBHOOK-TEST-FAILED] Discord 未確認建立測試訊息。")
+    return ok
+
+
 def parse_selected_topic_urls(raw_value):
     """解析手動輸入的多篇 Warframe 官方論壇網址（可用換行、空白、逗號或分號分隔）。"""
     if not raw_value:
@@ -786,6 +804,11 @@ def run_replay_file(path=DEFAULT_REPLAY_FILE):
 
 
 def main():
+    if "--test-discord" in sys.argv:
+        if not run_discord_test():
+            raise SystemExit(1)
+        return
+
     if "--send-selected" in sys.argv:
         raw_value = os.getenv("WARFRAME_SELECTED_TOPICS", "")
         run_selected_topics(raw_value)

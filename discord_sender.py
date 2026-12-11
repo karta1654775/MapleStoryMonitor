@@ -231,6 +231,31 @@ def send_discord(category, title, summary, url, image_url=None):
     return True
 
 
+
+def test_discord_webhook(category, message):
+    """Send one clearly labeled diagnostic message and confirm Discord created it."""
+    webhook = get_webhook(category)
+    if not webhook:
+        print(f"未設定 {category} Discord Webhook")
+        return False
+
+    message = (message or "").strip()
+    if not message:
+        print("Webhook 測試訊息不可為空。")
+        return False
+
+    if _discord_length(message) > DISCORD_CONTENT_LIMIT:
+        print("Webhook 測試訊息超過 Discord 2000 字元上限。")
+        return False
+
+    print(f"Discord Webhook 連線測試：{category}。")
+    ok = _post_to_discord(webhook, message)
+    if ok:
+        print("Discord Webhook 測試訊息已由 Discord 成功建立。")
+    else:
+        print("Discord Webhook 測試訊息未成功建立。")
+    return ok
+
 def test_webhooks():
     results = {}
     for category in ("general", "shop", "maintenance", "warframe", "lol", "valorant"):
