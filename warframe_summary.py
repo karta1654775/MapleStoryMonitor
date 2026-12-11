@@ -30,6 +30,11 @@ GEMINI_REQUEST_TIMEOUT = 45
 # 官方繁中論壇已提供譯名的術語，摘要不得退回英文版名稱。
 # 長詞組先替換，避免短詞組先命中造成部分替換。
 LOCALIZED_TERM_REPLACEMENTS = [
+    ("Mainline 主線更新", "主線更新"),
+    ("Mainline update", "主線更新"),
+    ("Rank 5 (Blockbuster)", "等級 5（巨星）"),
+    ("Nightwalk 夜間漫步", "夜間漫步"),
+    ("Ringway 環道", "環道"),
     ("Kuva Siphon", "赤毒虹吸器"),
     ("Kuva Flood", "赤毒洪潮"),
     ("Kuva Survival", "赤毒生存"),
@@ -105,6 +110,11 @@ def normalize_warframe_summary_language(summary):
     ):
         pattern = r"(?<![A-Za-z])" + re.escape(source) + r"(?![A-Za-z])"
         result = re.sub(pattern, target, result, flags=re.IGNORECASE)
+    # 修正中英混寫常見的重複譯名與術語空格。
+    result = re.sub(r"焚市（焚市）|焚市\(焚市\)", "焚市", result)
+    result = re.sub(r"佩麗塔（佩麗塔）|佩麗塔\(佩麗塔\)", "佩麗塔", result)
+    result = re.sub(r"桃源\s+(星系|星圖|傷害|鋼韌之道|全紀裂縫)", r"桃源\\1", result)
+    result = re.sub(r"位元幣貨幣", "位元幣", result)
     return result
 
 
