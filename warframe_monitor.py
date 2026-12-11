@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 import feedparser
-from warframe_summary import summarize_warframe, normalize_warframe_summary_language
+from warframe_summary import (\n    summarize_warframe,\n    normalize_warframe_summary_language,\n    _has_untranslated_english_prose,\n)
 from discord_sender import send_discord, test_discord_webhook
 
 
@@ -656,6 +656,8 @@ def _validate_manual_summary(summary, source_basis):
     cjk = _traditional_chinese_char_count(summary)
     if len(summary) < 250 or cjk < 160:
         raise RuntimeError(f"人工摘要繁中內容不足：{len(summary)} 字元、繁中字數 {cjk}")
+    if _has_untranslated_english_prose(summary):
+        raise RuntimeError("人工摘要仍含未翻譯的英文敘述，拒絕發送")
     if not source_basis:
         raise RuntimeError("人工摘要未標示來源依據")
     return summary, source_basis, cjk
@@ -808,6 +810,8 @@ def run_replay_file(path=DEFAULT_REPLAY_FILE):
                         raise RuntimeError(
                             f"人工摘要繁中內容不足：{len(summary)} 字元、繁中字數 {cjk}"
                         )
+                    if _has_untranslated_english_prose(summary):
+                        raise RuntimeError("補發摘要仍含未翻譯的英文敘述，拒絕發送")
                     if not source_basis:
                         raise RuntimeError("人工摘要未標示來源依據")
                     print(
