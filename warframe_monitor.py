@@ -646,8 +646,48 @@ def parse_selected_topic_urls(raw_value):
     return urls
 
 
-def run_selected_topics(raw_value):
-    """依使用者指定順序強制發送多篇公告；不因 seen 記錄而跳過。"""
+def _validate_manual_summary(summary, source_basis):
+    """驗證人工核對摘要，避免空白、短文或缺乏來源依據的內容被發送。"""
+    summary = (summary or "").strip()
+    source_basis = (source_basis or "").strip()
+    required_sections = ("📌 重點摘要", "⚖️ 改動與調整", "🐛 修正的問題", "🔗 更多資訊")
+    if not all(section in summary for section in required_sections):
+        raise RuntimeError("人工摘要缺少必要區塊")
+    cjk = _traditional_chinese_char_count(summary)
+    if len(summary) < 250 or cjk < 160:
+        raise RuntimeError(f"人工摘要繁中內容不足：{len(summary)} 字元、繁中字數 {cjk}")
+    if not source_basis:
+        raise RuntimeError("人工摘要未標示來源依據")
+    return summary, source_basis, cjk
+
+
+def _topic_id_from_url(url):
+    match = re.search(r"/topic/(\d+)-", urlsplit(normalize_url(url)).path)
+    return match.group(1) if match else ""
+
+
+def _load_manual_summary_overrides():
+    """讀取已人工核對的繁中摘要；以官方主題 ID 精準對應，不受網址 slug 差異影響。"""
+    path = Path("warframe_manual_summaries.json")
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        result = {}
+        for item in data.get("items", []):
+            if not isinstance(item, dict) or not item.get("summary_override"):
+                continue
+            topic_id = _topic_id_from_url(item.get("url", ""))
+            if topic_id:
+                result[topic_id] = item
+        return result
+    except Exception as error:
+        print(f"人工核對摘要清單讀取失敗，將改走原文讀取：{error}")
+        return {}
+
+
+def run_selected_topics(raw_value, manual_summary="", manual_source_basis="", manual_title=""):
+    """依指定網址發送；可使用精確主題 ID 對應的核對摘要或單篇人工摘要覆寫。"""
     urls = parse_selected_topic_urls(raw_value)
     if not urls:
         print(
@@ -656,49 +696,57 @@ def run_selected_topics(raw_value):
         )
         raise SystemExit(2)
 
+    manual_summary = (manual_summary or "").strip()
+    manual_source_basis = (manual_source_basis or "").strip()
+    manual_title = (manual_title or "").strip()
+    if manual_summary and len(urls) != 1:
+        raise SystemExit("人工摘要覆寫一次只能搭配一篇指定公告，避免摘要套用到錯誤網址。")
+
+    overrides = _load_manual_summary_overrides()
+    if manual_summary:
+        overrides[_topic_id_from_url(urls[0])] = {
+            "url": urls[0],
+            "title": manual_title or urls[0],
+            "summary_override": manual_summary,
+            "source_basis": manual_source_basis,
+        }
+
     print(f"\n=== 手動指定公告模式：收到 {len(urls)} 篇，依輸入順序發送 ===")
     seen = load_seen()
     success = 0
     failed = 0
 
-    # Fetch the selected topics from the requested Traditional Chinese forum RSS once.
-    rss_items = {}
-    try:
-        response = SESSION.get(RSS_URL, timeout=35)
-        response.raise_for_status()
-        feed = feedparser.parse(response.content)
-        for entry in feed.entries:
-            entry_url = normalize_url(entry.get("link", ""))
-            if not entry_url:
-                continue
-            content_blocks = entry.get("content") or []
-            raw_content = (
-                str(content_blocks[0].get("value", "") or "")
-                if content_blocks else ""
-            )
-            if not raw_content:
-                raw_content = str(
-                    entry.get("description", "") or entry.get("summary", "") or ""
-                )
-            rss_items[entry_url] = {
-                "title": str(entry.get("title", "")).strip(),
-                "url": entry_url,
-                "content": clean_html(raw_content),
-            }
-    except Exception as rss_error:
-        print(f"繁中論壇 RSS 讀取失敗，指定公告將直接讀取主題頁：{rss_error}")
-
+    # 不先讀取 RSS：指定網址應獨立處理，不應因分類頁/RSS 403 而受影響。
     for index, url in enumerate(urls, start=1):
         print(f"\n[{index}/{len(urls)}] 指定公告：{url}")
-        item = rss_items.get(url, {"title": "", "url": url, "content": ""})
+        override = overrides.get(_topic_id_from_url(url))
 
         try:
-            # Explicit manual selection intentionally bypasses the seen check.
-            # A successful delivery is added to seen to prevent later scheduled duplicates.
+            if override:
+                title = str(override.get("title") or manual_title or url).strip()
+                summary, source_basis, cjk = _validate_manual_summary(
+                    override.get("summary_override", ""),
+                    override.get("source_basis", ""),
+                )
+                print(
+                    f"[SELECTED-SOURCE] 使用已核對繁中摘要；"
+                    f"依據={source_basis}；{len(summary):,} 字元、繁中字數 {cjk:,}"
+                )
+                if not send_discord("warframe", title, summary, url):
+                    raise RuntimeError("Discord 發送失敗")
+                seen.add(url)
+                save_seen(seen)
+                print(f"[SELECTED-MANUAL-SENT] {title}")
+                success += 1
+                continue
+
+            item = {"title": "", "url": url, "content": ""}
+            # No matching override: attempt to fetch this specific official topic only.
             if _process_topic(item, seen, update_seen=True):
                 success += 1
             else:
                 failed += 1
+
         except Exception as error:
             print(f"  指定公告處理失敗：{error}")
             failed += 1
@@ -811,7 +859,12 @@ def main():
 
     if "--send-selected" in sys.argv:
         raw_value = os.getenv("WARFRAME_SELECTED_TOPICS", "")
-        run_selected_topics(raw_value)
+        run_selected_topics(
+            raw_value,
+            manual_summary=os.getenv("WARFRAME_SELECTED_SUMMARY_OVERRIDE", ""),
+            manual_source_basis=os.getenv("WARFRAME_SELECTED_SOURCE_BASIS", ""),
+            manual_title=os.getenv("WARFRAME_SELECTED_TITLE", ""),
+        )
         return
 
     if "--replay-file" in sys.argv:

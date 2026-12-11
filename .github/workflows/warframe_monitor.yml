@@ -19,6 +19,18 @@ on:
         description: "指定要發送的官方論壇公告網址；可一次貼上多篇，以換行、空白、逗號或分號分隔"
         required: false
         type: string
+      summary_title:
+        description: "選填：人工核對摘要所屬的公告標題（僅搭配一篇網址）"
+        required: false
+        type: string
+      summary_source_basis:
+        description: "選填：人工摘要來源依據，例如官方同版號公告原文及人工翻譯"
+        required: false
+        type: string
+      summary_override:
+        description: "選填：單篇公告的繁中摘要；需包含四個固定區塊"
+        required: false
+        type: string
 
   # 新增 warframe_replay.json 時自動執行一次補發；Seen/一般程式更新不會觸發。
   push:
@@ -56,6 +68,9 @@ jobs:
       WARFRAME_MAX_NEW_PER_RUN: "10"
       RUN_MODE: ${{ github.event_name == 'push' && 'replay-file' || inputs.mode || 'normal' }}
       WARFRAME_SELECTED_TOPICS: ${{ inputs.topic_urls }}
+      WARFRAME_SELECTED_TITLE: ${{ inputs.summary_title }}
+      WARFRAME_SELECTED_SOURCE_BASIS: ${{ inputs.summary_source_basis }}
+      WARFRAME_SELECTED_SUMMARY_OVERRIDE: ${{ inputs.summary_override }}
 
     steps:
       - name: 取得程式碼
