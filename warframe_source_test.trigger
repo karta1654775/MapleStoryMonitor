@@ -1,1 +1,1 @@
-test specified Traditional Chinese Warframe forum listing and topic extraction only
+rerun source test: raw HTML proxy relay only, no translation or English fallback
