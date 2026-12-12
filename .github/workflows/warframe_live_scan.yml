@@ -1,5 +1,5 @@
-name: Warframe 最新公告即時補掃
-run-name: Warframe 最新公告即時補掃 [mode=oneoff-source-recovery]
+name: Warframe 最新繁中論壇公告補掃
+run-name: Warframe 最新繁中論壇公告補掃 [mode=oneoff-forum-only]
 
 on:
   push:
