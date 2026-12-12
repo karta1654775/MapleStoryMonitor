@@ -1,0 +1,62 @@
+name: Warframe 最新公告即時補掃
+run-name: Warframe 最新公告即時補掃 [mode=oneoff-source-recovery]
+
+on:
+  push:
+    paths:
+      - "warframe_live_scan.trigger"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: warframe-monitor
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUNBUFFERED: "1"
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_MODEL: gemini-3.5-flash
+      GEMINI_FALLBACK_MODELS: gemini-3.5-flash-lite
+      DISCORD_WARFRAME_WEBHOOK: ${{ secrets.DISCORD_WARFRAME_WEBHOOK }}
+      WARFRAME_RSS_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/.xml
+      WARFRAME_FORUM_LISTING_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/
+      WARFRAME_MAX_NEW_PER_RUN: "10"
+    steps:
+      - name: 取得程式碼
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+      - name: 設定 Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: 安裝套件
+        run: python -m pip install -r requirements.txt
+      - name: 檢查必要 Secrets
+        run: |
+          test -n "$GEMINI_API_KEY" || { echo "GEMINI_API_KEY: MISSING"; exit 1; }
+          test -n "$DISCORD_WARFRAME_WEBHOOK" || { echo "DISCORD_WARFRAME_WEBHOOK: MISSING"; exit 1; }
+      - name: 使用官方備援來源補掃並發送
+        run: python warframe_monitor.py --scan-once
+      - name: 儲存已讀紀錄
+        if: always()
+        shell: bash
+        run: |
+          if git diff --quiet -- warframe_seen.json; then
+            echo "warframe_seen.json 沒有變更。"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add warframe_seen.json
+          git commit -m "chore: update Warframe seen state after source recovery scan"
+          git fetch origin main
+          git rebase origin/main
+          git push
