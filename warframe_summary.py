@@ -18,6 +18,11 @@ REQUIRED_SECTIONS = [
     "🔗 更多資訊",
 ]
 
+def _is_major_update_title(title):
+    """判斷是否為需要大型更新完整性門檻的主線更新標題。"""
+    return bool(re.search(r"(?:更新|update)\\s*\\d+", title or "", re.IGNORECASE))
+
+
 # 文章分段大小；大型改版每段獨立讀取，再彙整。
 CHUNK_SIZE_CHARS = 42000
 MULTI_PASS_THRESHOLD = 65000
