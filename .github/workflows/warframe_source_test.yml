@@ -1,5 +1,5 @@
-name: Warframe 官方來源連線測試
-run-name: Warframe 官方來源連線測試
+name: Warframe 繁中論壇來源連線測試
+run-name: Warframe 繁中論壇來源連線測試
 
 on:
   push:
@@ -22,28 +22,36 @@ jobs:
           python-version: "3.12"
       - name: 安裝套件
         run: python -m pip install -r requirements.txt
-      - name: 測試官方更新日誌索引與正文
+      - name: 測試指定繁中論壇分類頁與公告正文
         env:
           WARFRAME_RSS_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/.xml
           WARFRAME_FORUM_LISTING_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/
         run: |
           python - <<'PY'
-          from warframe_monitor import get_official_patch_notes_topics, load_seen
-          items = get_official_patch_notes_topics()
-          seen = load_seen()
-          pending = [item for item in items if item["url"] not in seen]
-          print(f"[SOURCE-TEST] 尚未記錄的公告：{len(pending)} 篇")
-          for item in pending:
-              print(f"[SOURCE-TEST-PENDING] {item['title']} | {item['source_url']}")
-          print(f"[SOURCE-TEST] 官方網站取得 {len(items)} 篇 PC 更新日誌")
+          from urllib.parse import urlsplit
+          from warframe_monitor import get_forum_listing_topics, extract_topic, _traditional_chinese_char_count
+
+          items = get_forum_listing_topics()
+          if not items:
+              raise SystemExit("[FORUM-TEST-FAILED] 指定繁中分類頁沒有公告")
+          if any(urlsplit(item["url"]).netloc.lower() != "forums.warframe.com" for item in items):
+              raise SystemExit("[FORUM-TEST-FAILED] 分類列表混入非論壇來源")
+
+          print(f"[FORUM-TEST] 分類頁取得 {len(items)} 篇官方繁中公告")
           for item in items[:5]:
-              print(f"[SOURCE-TEST] {item['title']} | {item.get('source_url')} | forum={item['url']}")
-          if not items or not items[0].get("source_url"):
-              raise SystemExit("[SOURCE-TEST-FAILED] 沒有取得可用官方更新日誌")
-          by_slug = {item["source_url"].rstrip("/").split("/")[-1]: item["url"] for item in items}
-          if "45-0-1" not in by_slug or "/topic/1535663-" not in by_slug["45-0-1"]:
-              raise SystemExit("[SOURCE-TEST-FAILED] 45.0.1 未正確對應既有已讀紀錄")
-          if "45-0-0" not in by_slug or "/topic/1534662-" not in by_slug["45-0-0"]:
-              raise SystemExit("[SOURCE-TEST-FAILED] Update 45 未正確對應既有已讀紀錄")
-          print("[SOURCE-TEST-PASS] 官方索引、正文讀取與已讀紀錄去重均通過")
+              print(f"[FORUM-TEST-TOPIC] {item['title']} | {item['url']}")
+
+          latest = items[0]
+          title, body = extract_topic(latest["url"])
+          cjk = _traditional_chinese_char_count(body)
+          if len(body) < 350 or cjk < 80:
+              raise SystemExit(
+                  f"[FORUM-TEST-FAILED] 正文不足：{len(body)} 字元、繁中字數 {cjk}"
+              )
+          if "warframe.com/en/patch-notes" in latest["url"]:
+              raise SystemExit("[FORUM-TEST-FAILED] 不可使用英文官網備援")
+          print(
+              f"[FORUM-TEST-PASS] 已抓取繁中論壇原文：{title}；"
+              f"{len(body)} 字元、繁中字數 {cjk}"
+          )
           PY
