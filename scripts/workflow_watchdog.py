@@ -139,25 +139,33 @@ def inspect_monitor(repo: str, branch: str, token: str, monitor: dict, now: date
     payload = github_request("GET", runs_url, token)
     all_runs = payload.get("workflow_runs", []) if isinstance(payload, dict) else []
 
-    # Avoid duplicate dispatches even if a scheduled run was created after the dispatch.
-    dispatch_runs = [
+    # Only normal-mode workflow_dispatch runs count as real monitor executions.
+    # Each monitor workflow sets run-name with [mode=<input mode>].
+    # Older dispatches without this marker and all test/replay modes are ignored.
+    normal_dispatch_runs = [
         run for run in all_runs
-        if run.get("event") == "workflow_dispatch" and run.get("created_at")
+        if run.get("event") == "workflow_dispatch"
+        and run.get("created_at")
+        and "[mode=normal]" in str(run.get("display_title") or "")
     ]
-    if dispatch_runs:
-        last_dispatch = max(dispatch_runs, key=lambda run: run["created_at"])
+
+    # Cooldown applies only to genuine normal-mode manual/Watchdog dispatches.
+    if normal_dispatch_runs:
+        last_dispatch = max(normal_dispatch_runs, key=lambda run: run["created_at"])
         dispatch_age = (now - parse_timestamp(last_dispatch["created_at"])).total_seconds() / 60
         if dispatch_age < DISPATCH_COOLDOWN_MINUTES:
             print(
-                f"[{monitor['name']}] 最近一次補跑/手動觸發距今 {max(dispatch_age, 0):.1f} 分鐘，"
-                f"仍在 {DISPATCH_COOLDOWN_MINUTES} 分鐘冷卻期，跳過。"
+                f"[{monitor['name']}] 最近一次正常模式補跑/手動觸發距今 "
+                f"{max(dispatch_age, 0):.1f} 分鐘，仍在 {DISPATCH_COOLDOWN_MINUTES} 分鐘冷卻期，跳過。"
             )
             return
 
-    # Warframe's push-triggered replay job does not perform a normal scan.
+    # Scheduled runs are normal scans; only explicitly labelled normal dispatches count.
+    # Warframe push-triggered replay and dedicated one-off sends are excluded.
     runs = [
         run for run in all_runs
-        if run.get("event") in {"schedule", "workflow_dispatch"}
+        if run.get("event") == "schedule"
+        or run in normal_dispatch_runs
     ]
     runs.sort(key=lambda run: run.get("created_at", ""), reverse=True)
 
