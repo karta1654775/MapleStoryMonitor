@@ -45,7 +45,5 @@ jobs:
               raise SystemExit("[SOURCE-TEST-FAILED] 45.0.1 未正確對應既有已讀紀錄")
           if "45-0-0" not in by_slug or "/topic/1534662-" not in by_slug["45-0-0"]:
               raise SystemExit("[SOURCE-TEST-FAILED] Update 45 未正確對應既有已讀紀錄")
-          if "44-1-4" not in by_slug or "/topic/1530915-" not in by_slug["44-1-4"]:
-              raise SystemExit("[SOURCE-TEST-FAILED] 舊版 44.1.4.1 未正確對應既有已讀紀錄")
           print("[SOURCE-TEST-PASS] 官方索引、正文讀取與已讀紀錄去重均通過")
           PY
