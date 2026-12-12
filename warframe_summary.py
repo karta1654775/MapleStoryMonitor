@@ -132,13 +132,14 @@ LOCALIZED_TERM_REPLACEMENTS = [
     ("Tau", "桃源"),
 ]
 
-TRADITIONAL_CHINESE_LANGUAGE_RULES = """【輸出語言與官方在地化規則（硬性要求）】
-- 摘要的敘述、標題及條列說明一律使用臺灣繁體中文；不得直接貼上英文句子、英文段落或英文版任務清單。
-- 來源是繁體中文官方論壇，遇到已提供繁中譯名的地區、任務、玩法、集團、貨幣、系統與傷害名稱，必須沿用官方繁中用語，不可改回英文。
-- 常見對照：桃源星系（Tau System）、焚市（Fornax）、佩麗塔（Perita）、始源星系（Origin System）、追討（Racket）、搗毀（Mayhem）、潔琳與卓芙、虛空連崩（Void Cascade）、間諜（Spy）、生存（Survival）、殲滅（Exterminate）、沙暴生存（Sandstorm Survival）、花粉採收（Harvest）、工程防禦（Engineer Defense）、車隊護送（Convoy）、遠古重擊者（Ancient Thumper）、鋼韌之道（Steel Path）、全紀裂縫（Omnia Fissures）、夜間漫步（Nightwalk）、環道（Ringway）、焚市聯盟集團、劈裂戟集團、位元幣、赤毒虹吸器、赤毒洪潮、赤毒生存、束縛／鑽鑿／撕裂、K 式懸浮板、亡骸機甲、原拓密重機、隨叫隨到的船員、身心和弦琴、月肉體。
-- 角色、戰甲、武器、商品及官方未提供繁中譯名的專有名稱可保留英文（例如 Brysko、Kullervo Prime、Sentient、Tenno、Prime Access、Captura、TennoGen）；但必須放在繁體中文句子中，不能用英文敘述取代中文說明。
-- 英文縮寫或遊戲慣用詞（Mod、IPS、UI、VFX 等）可保留；其周圍的解釋仍須是繁體中文。
-- 輸出前檢查每個條列：若整句是英文，或已存在官方繁中譯名卻使用英文，必須先翻成官方繁中用語再輸出。
+TRADITIONAL_CHINESE_LANGUAGE_RULES = """【摘要規則：只整理，不翻譯】
+- 來源必須是 Warframe 官方繁體中文論壇公告；原文已是繁體中文，不需要翻譯。
+- 你的工作只有「濃縮、分類、整理」公告內容，不得把公告翻譯成另一種說法。
+- 專有名詞、戰甲／武器／Mod／任務／地區／集團／道具／活動名稱，必須照抄來源公告中的寫法；不可自行翻譯、改名、音譯、替換成英文或套用其他版本譯名。
+- 若原文以繁體中文呈現名稱，就原樣保留繁體中文；若原文確實使用英文專名，就保留該英文專名，不要自行造出中文譯名。
+- 保留原文中的數字、百分比、倍率、持續時間、消耗、冷卻、條件、物品名稱與適用範圍。
+- 敘述可以為了易讀而縮短，但不得改變原意；不要補充外部資料、猜測或翻譯原文沒有翻譯的名稱。
+- 不要把原文的官方繁體中文專有名詞替換成自己熟悉的舊譯名或英文名稱。
 """
 
 
@@ -184,7 +185,7 @@ def _has_untranslated_english_prose(summary):
             or (len(words) >= 6 and common_words >= 2 and cjk_count < 24)
         )
         if looks_like_english_prose:
-            print(f"摘要仍含英文敘述，需重新翻譯：{raw_line[:120]}", flush=True)
+            print(f"摘要含有未整理的英文敘述：{raw_line[:120]}", flush=True)
             return True
     return False
 
@@ -533,7 +534,6 @@ def summarize_warframe(title, body, url):
                 final_prompt, max_output_tokens=FINAL_OUTPUT_TOKENS, max_models=2
             )
             print(f"Warframe 大型改版整合摘要模型：{model_used}", flush=True)
-            result = normalize_warframe_summary_language(result)
         else:
             source_for_final = body
             prompt = build_warframe_prompt(title, body, url)
@@ -541,7 +541,6 @@ def summarize_warframe(title, body, url):
                 prompt, max_output_tokens=SINGLE_OUTPUT_TOKENS, max_models=2
             )
             print(f"Warframe 摘要使用模型：{model_used}", flush=True)
-            result = normalize_warframe_summary_language(result)
 
         if _validate_warframe_summary(result, title=title, source_length=len(body)):
             print(
@@ -559,7 +558,6 @@ def summarize_warframe(title, body, url):
             max_models=1,
         )
         print(f"Warframe 重整摘要模型：{repair_model}", flush=True)
-        repaired = normalize_warframe_summary_language(repaired)
 
         if _validate_warframe_summary(repaired, title=title, source_length=len(body)):
             print(
