@@ -1,1 +1,1 @@
-rerun official source test with seen-state deduplication
+verify source fallback and seen deduplication after regex fix
