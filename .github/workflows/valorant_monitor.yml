@@ -1,4 +1,5 @@
 name: VALORANT 公告監控
+run-name: VALORANT 公告監控 [mode=${{ inputs.mode || 'normal' }}]
 
 on:
   workflow_dispatch:
