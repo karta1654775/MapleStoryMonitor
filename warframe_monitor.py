@@ -91,7 +91,7 @@ def get_official_patch_notes_topics():
     latest_main_index = next(
         (
             index for index, official_url in enumerate(urls)
-            if re.search(r"/\\d+-\\d+-0$", urlsplit(official_url).path)
+            if re.search(r"/\d+-\d+-0$", urlsplit(official_url).path)
         ),
         None,
     )
