@@ -35,5 +35,12 @@ jobs:
               print(f"[SOURCE-TEST] {item['title']} | {item.get('source_url')} | forum={item['url']}")
           if not items or not items[0].get("source_url"):
               raise SystemExit("[SOURCE-TEST-FAILED] 沒有取得可用官方更新日誌")
-          print("[SOURCE-TEST-PASS] 官方索引與至少一篇正文均可讀取")
+          by_slug = {item["source_url"].rstrip("/").split("/")[-1]: item["url"] for item in items}
+          if "45-0-1" not in by_slug or "/topic/1535663-" not in by_slug["45-0-1"]:
+              raise SystemExit("[SOURCE-TEST-FAILED] 45.0.1 未正確對應既有已讀紀錄")
+          if "45-0-0" not in by_slug or "/topic/1534662-" not in by_slug["45-0-0"]:
+              raise SystemExit("[SOURCE-TEST-FAILED] Update 45 未正確對應既有已讀紀錄")
+          if "44-1-4" not in by_slug or "/topic/1530915-" not in by_slug["44-1-4"]:
+              raise SystemExit("[SOURCE-TEST-FAILED] 舊版 44.1.4.1 未正確對應既有已讀紀錄")
+          print("[SOURCE-TEST-PASS] 官方索引、正文讀取與已讀紀錄去重均通過")
           PY
