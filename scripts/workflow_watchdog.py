@@ -63,6 +63,9 @@ def inspect_monitor(repo: str, branch: str, token: str, monitor: dict, now: date
     )
     payload = github_request("GET", runs_url, token)
     runs = payload.get("workflow_runs", []) if isinstance(payload, dict) else []
+    # Warframe's push-triggered replay job does not perform a normal scan.
+    # Count only scheduled/manual runs when deciding whether a monitor is stale.
+    runs = [run for run in runs if run.get("event") in {"schedule", "workflow_dispatch"}]
     runs.sort(key=lambda run: run.get("created_at", ""), reverse=True)
 
     latest = runs[0] if runs else None
