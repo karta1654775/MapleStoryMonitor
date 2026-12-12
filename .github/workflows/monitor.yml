@@ -1,4 +1,5 @@
 name: MapleStory 公告監控
+run-name: MapleStory 公告監控 [mode=${{ inputs.mode || 'normal' }}]
 
 on:
   workflow_dispatch:
