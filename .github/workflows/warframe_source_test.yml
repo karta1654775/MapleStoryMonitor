@@ -28,8 +28,13 @@ jobs:
           WARFRAME_FORUM_LISTING_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/
         run: |
           python - <<'PY'
-          from warframe_monitor import get_official_patch_notes_topics
+          from warframe_monitor import get_official_patch_notes_topics, load_seen
           items = get_official_patch_notes_topics()
+          seen = load_seen()
+          pending = [item for item in items if item["url"] not in seen]
+          print(f"[SOURCE-TEST] 尚未記錄的公告：{len(pending)} 篇")
+          for item in pending:
+              print(f"[SOURCE-TEST-PENDING] {item['title']} | {item['source_url']}")
           print(f"[SOURCE-TEST] 官方網站取得 {len(items)} 篇 PC 更新日誌")
           for item in items[:5]:
               print(f"[SOURCE-TEST] {item['title']} | {item.get('source_url')} | forum={item['url']}")
