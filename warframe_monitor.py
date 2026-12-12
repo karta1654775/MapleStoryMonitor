@@ -88,14 +88,20 @@ def get_official_patch_notes_topics():
         if canonical not in urls:
             urls.append(canonical)
     items = []
+    seen = load_seen()
     for official_url in urls[:20]:
         try:
             title, body, discussion_url = _parse_official_patch_notes_page(official_url)
             slug = urlsplit(official_url).path.rstrip("/").split("/")[-1]
-            forum_key = OFFICIAL_PATCH_NOTES_FORUM_URLS.get(slug)
+            version_digits = re.sub(r"\\D", "", slug)
+            previously_seen_url = next(
+                (seen_url for seen_url in seen if version_digits and version_digits in unquote(seen_url)),
+                "",
+            )
+            forum_key = OFFICIAL_PATCH_NOTES_FORUM_URLS.get(slug) or previously_seen_url
             items.append({
                 "title": title,
-                "url": forum_key or discussion_url or official_url,
+                "url": forum_key or official_url,
                 "source_url": official_url,
                 "content": "",
             })
