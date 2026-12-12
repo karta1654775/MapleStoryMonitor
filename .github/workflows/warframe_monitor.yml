@@ -43,7 +43,7 @@ on:
       - ".github/workflows/warframe_monitor.yml"
 
   schedule:
-    - cron: "7/15 * * * *"
+    - cron: "4/15 * * * *"
       timezone: "Asia/Taipei"
 
 permissions:
