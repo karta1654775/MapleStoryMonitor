@@ -1,1 +1,1 @@
-verify source fallback and seen deduplication after regex fix
+list pending official update notes for review
