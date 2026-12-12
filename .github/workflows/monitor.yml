@@ -16,7 +16,7 @@ on:
           - simulate-maintenance
 
   schedule:
-    - cron: "3/10 * * * *"
+    - cron: "2/10 * * * *"
       timezone: "Asia/Taipei"
 
 permissions:
