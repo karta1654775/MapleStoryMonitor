@@ -1,1 +1,1 @@
-run one-off official source recovery scan
+retry latest official source recovery scan after validator fix
