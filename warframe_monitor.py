@@ -445,27 +445,12 @@ def extract_topic(url):
         reader_error = str(error)
         print(f"  Reader 無法取得有效內容，嘗試論壇頁代理：{reader_error}")
 
-    google_error = ""
-    try:
-        return _read_forum_page_via_google_translate(url)
-    except Exception as error:
-        google_error = str(error)
-        print(f"  Google 代理讀取失敗，測試官方 zh-Hant 更新頁：{google_error}")
-
-    localized_error = ""
-    try:
-        return _read_official_traditional_patch_notes(url)
-    except Exception as error:
-        localized_error = str(error)
-        print(f"  官方 zh-Hant 更新頁不合格，測試公開論壇代理：{localized_error}")
-
     try:
         return _read_forum_page_via_public_proxy(url)
     except Exception as error:
         raise RuntimeError(
             f"繁中論壇頁無法取得可驗證正文。直接讀取：{direct_error}；"
-            f"Reader：{reader_error}；Google 代理：{google_error}；"
-            f"官方 zh-Hant：{localized_error}；公開代理：{error}"
+            f"Reader：{reader_error}；論壇原文代理：{error}"
         )
 
 
@@ -542,8 +527,9 @@ def get_forum_listing_topics():
             return items
     except Exception as reader_error:
         print(f"Reader 無法讀取繁中分類頁：{reader_error}")
-    print("論壇來源不可用，改讀 Digital Extremes 官方網站更新日誌索引。")
-    return get_official_patch_notes_topics()
+    raise RuntimeError(
+        "指定的繁體中文官方論壇分類頁無法讀取；不改用英文官網、翻譯代理或其他語言來源。"
+    )
 
 
 
@@ -614,11 +600,9 @@ def _process_topic(item, seen, update_seen=True, official_fallback_url=""):
     source_url = normalize_url(item.get("source_url") or url)
     title = item.get("title", "") or url
     try:
-        if urlsplit(source_url).netloc.lower() == "www.warframe.com":
-            page_title, body, _ = _parse_official_patch_notes_page(source_url)
-            page_title = _localize_official_patch_title(page_title)
-        else:
-            page_title, body = extract_topic(source_url)
+        if urlsplit(source_url).netloc.lower() != "forums.warframe.com":
+            raise RuntimeError(f"拒絕非指定論壇來源：{source_url}")
+        page_title, body = extract_topic(source_url)
         if page_title:
             title = page_title
     except Exception as error:
@@ -637,12 +621,7 @@ def _process_topic(item, seen, update_seen=True, official_fallback_url=""):
         )
         return False
 
-    source_label = (
-        "Digital Extremes 官方網站 PC 更新日誌"
-        if urlsplit(source_url).netloc.lower() == "www.warframe.com"
-        else "繁中官方論壇主題頁"
-    )
-    print(f"  摘要來源：{source_label}；正文 {len(body):,} 字元。")
+    print(f"  摘要來源：指定的繁體中文官方論壇主題頁；正文 {len(body):,} 字元。")
     print(f"處理：{title}")
     summary = summarize_warframe(title, body, url)
     if not summary:
