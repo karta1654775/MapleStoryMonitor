@@ -24,6 +24,18 @@ from discord_sender import send_discord, test_discord_webhook
 BASE_URL = "https://forums.warframe.com"
 
 OFFICIAL_PATCH_NOTES_INDEX_URL = "https://www.warframe.com/en/patch-notes/pc"
+def _localize_official_patch_title(title):
+    """將官網英文頁標題轉成繁中論壇慣用標題；公告正文仍由 Gemini 摘要翻譯。"""
+    value = re.sub(r"^Warframe:\s*", "", (title or "").strip(), flags=re.I)
+    match = re.match(r"^Tau:\s*Hotfix\s+(.+)$", value, re.I)
+    if match:
+        return f"《世外桃源》──熱修 {match.group(1).strip()}"
+    match = re.match(r"^Update\s+(\d+):\s*Tau$", value, re.I)
+    if match:
+        return f"《世外桃源》──更新 {match.group(1)}"
+    return title
+
+
 OFFICIAL_PATCH_NOTES_FORUM_URLS = {
     "45-0-0": "https://forums.warframe.com/topic/1534662-%E3%80%8A%E4%B8%96%E5%A4%96%E6%A1%90%E6%BA%90%E3%80%8B%E2%94%80%E2%94%80%E6%9B%B4%E6%96%B0-45/",
     "45-0-1": "https://forums.warframe.com/topic/1535663-%E3%80%8A%E4%B8%96%E5%A4%96%E6%A1%90%E6%BA%90%E3%80%8B%E2%94%80%E2%94%80%E7%86%B1%E4%BF%AE-4501/",
@@ -604,6 +616,7 @@ def _process_topic(item, seen, update_seen=True, official_fallback_url=""):
     try:
         if urlsplit(source_url).netloc.lower() == "www.warframe.com":
             page_title, body, _ = _parse_official_patch_notes_page(source_url)
+            page_title = _localize_official_patch_title(page_title)
         else:
             page_title, body = extract_topic(source_url)
         if page_title:
