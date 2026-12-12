@@ -24,6 +24,10 @@ from discord_sender import send_discord, test_discord_webhook
 BASE_URL = "https://forums.warframe.com"
 
 OFFICIAL_PATCH_NOTES_INDEX_URL = "https://www.warframe.com/en/patch-notes/pc"
+OFFICIAL_PATCH_NOTES_FORUM_URLS = {
+    "45-0-0": "https://forums.warframe.com/topic/1534662-%E3%80%8A%E4%B8%96%E5%A4%96%E6%A1%90%E6%BA%90%E3%80%8B%E2%94%80%E2%94%80%E6%9B%B4%E6%96%B0-45/",
+    "45-0-1": "https://forums.warframe.com/topic/1535663-%E3%80%8A%E4%B8%96%E5%A4%96%E6%A1%90%E6%BA%90%E3%80%8B%E2%94%80%E2%94%80%E7%86%B1%E4%BF%AE-4501/",
+}
 
 
 def _parse_official_patch_notes_page(url, html=None):
@@ -58,7 +62,10 @@ def _parse_official_patch_notes_page(url, html=None):
     discussion_url = ""
     for anchor in soup.select("a[href]"):
         href = anchor.get("href", "")
-        if "forums.warframe.com/topic/" in href:
+        label = anchor.get_text(" ", strip=True).lower()
+        if "forums.warframe.com/topic/" in href and (
+            "discuss in our forums" in label or "在論壇討論" in label
+        ):
             discussion_url = normalize_url(href)
             break
     return title or url.rstrip("/").split("/")[-1], body, discussion_url
@@ -84,9 +91,11 @@ def get_official_patch_notes_topics():
     for official_url in urls[:20]:
         try:
             title, body, discussion_url = _parse_official_patch_notes_page(official_url)
+            slug = urlsplit(official_url).path.rstrip("/").split("/")[-1]
+            forum_key = OFFICIAL_PATCH_NOTES_FORUM_URLS.get(slug)
             items.append({
                 "title": title,
-                "url": discussion_url or official_url,
+                "url": forum_key or discussion_url or official_url,
                 "source_url": official_url,
                 "content": "",
             })
