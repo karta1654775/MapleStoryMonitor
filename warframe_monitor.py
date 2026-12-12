@@ -658,6 +658,7 @@ def run_once():
 
     print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] 發現 {len(new_items)} 篇未讀主題。")
     success = 0
+    failed = 0
     for item in new_items:
         if success >= MAX_NEW_PER_RUN:
             print(f"達到單輪上限 {MAX_NEW_PER_RUN} 篇，本輪結束。")
@@ -665,10 +666,15 @@ def run_once():
         try:
             if _process_topic(item, seen, update_seen=True):
                 success += 1
+            else:
+                failed += 1
         except Exception as error:
+            failed += 1
             print(f"  處理失敗：{item.get('url')} / {error}")
 
-    print(f"本輪成功發送 {success} 篇；seen 共 {len(seen)} 筆。")
+    print(f"本輪成功發送 {success} 篇、失敗 {failed} 篇；seen 共 {len(seen)} 筆。")
+    if failed:
+        raise SystemExit(f"本輪有 {failed} 篇公告未能完成摘要／發送，Workflow 標記失敗以便 Watchdog 察覺。")
     return success
 
 
