@@ -1,1 +1,1 @@
-list pending official update notes for review
+verify latest release cycle only and prevent historical backfill
