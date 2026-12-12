@@ -312,7 +312,7 @@ def _parse_rss_with_html_fallback(raw_xml):
 
 
 def get_forum_listing_topics():
-    """優先讀繁中論壇分類頁；論壇被 Cloudflare 阻擋時改讀官方網站 PC 更新日誌索引。"""
+    """只讀指定的繁中論壇分類頁；不可切換成英文官網或翻譯來源。"""
     try:
         response = SESSION.get(FORUM_LISTING_URL, timeout=35)
         response.raise_for_status()
@@ -422,7 +422,7 @@ def _is_major_update_title(title):
 
 
 def _process_topic(item, seen, update_seen=True, official_fallback_url=""):
-    """只以使用者指定的繁中論壇主題頁作摘要來源；英文官方頁不再作備援。"""
+    """只以使用者指定的繁中論壇主題頁作摘要來源；來源不可用就停止，不切換語言。"""
     url = normalize_url(item.get("url", ""))
     source_url = normalize_url(item.get("source_url") or url)
     title = item.get("title", "") or url
