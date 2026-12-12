@@ -23,116 +23,6 @@ from discord_sender import send_discord, test_discord_webhook
 
 BASE_URL = "https://forums.warframe.com"
 
-OFFICIAL_PATCH_NOTES_INDEX_URL = "https://www.warframe.com/en/patch-notes/pc"
-def _localize_official_patch_title(title):
-    """將官網英文頁標題轉成繁中論壇慣用標題；公告正文仍由 Gemini 摘要翻譯。"""
-    value = re.sub(r"^Warframe:\s*", "", (title or "").strip(), flags=re.I)
-    match = re.match(r"^Tau:\s*Hotfix\s+(.+)$", value, re.I)
-    if match:
-        return f"《世外桃源》──熱修 {match.group(1).strip()}"
-    match = re.match(r"^Update\s+(\d+):\s*Tau$", value, re.I)
-    if match:
-        return f"《世外桃源》──更新 {match.group(1)}"
-    return title
-
-
-OFFICIAL_PATCH_NOTES_FORUM_URLS = {
-    "45-0-0": "https://forums.warframe.com/topic/1534662-%E3%80%8A%E4%B8%96%E5%A4%96%E6%A1%90%E6%BA%90%E3%80%8B%E2%94%80%E2%94%80%E6%9B%B4%E6%96%B0-45/",
-    "45-0-1": "https://forums.warframe.com/topic/1535663-%E3%80%8A%E4%B8%96%E5%A4%96%E6%A1%90%E6%BA%90%E3%80%8B%E2%94%80%E2%94%80%E7%86%B1%E4%BF%AE-4501/",
-}
-
-
-def _parse_official_patch_notes_page(url, html=None):
-    """讀取 Digital Extremes 官方網站 PC 更新日誌；正文可能是英文，交由 Gemini 翻譯。"""
-    if html is None:
-        response = SESSION.get(url, timeout=60)
-        response.raise_for_status()
-        html = response.text
-    soup = BeautifulSoup(html, "html.parser")
-    title = ""
-    og_title = soup.select_one("meta[property='og:title']")
-    if og_title:
-        title = og_title.get("content", "").strip()
-    if not title:
-        for selector in ("main h3", "main h2", "h1", "h2", "h3"):
-            node = soup.select_one(selector)
-            if node:
-                title = node.get_text(" ", strip=True)
-                if title:
-                    break
-    candidates = []
-    for selector in ("article", "main", "[class*='patch-note']", "[class*='patchNote']", "[class*='content']"):
-        for node in soup.select(selector):
-            if len(node.get_text(" ", strip=True)) > 300:
-                candidates.append((len(node.get_text(" ", strip=True)), node))
-    if not candidates:
-        raise RuntimeError(f"官方更新日誌頁找不到有效正文：{url}")
-    _, node = max(candidates, key=lambda pair: pair[0])
-    body = clean_html(str(node))
-    if len(body) < 300 or _is_forum_challenge_page(title, body):
-        raise RuntimeError(f"官方更新日誌正文無效：{url}；正文 {len(body)} 字元")
-    discussion_url = ""
-    for anchor in soup.select("a[href]"):
-        href = anchor.get("href", "")
-        label = anchor.get_text(" ", strip=True).lower()
-        if "forums.warframe.com/topic/" in href and (
-            "discuss in our forums" in label or "在論壇討論" in label
-        ):
-            discussion_url = normalize_url(href)
-            break
-    return title or url.rstrip("/").split("/")[-1], body, discussion_url
-
-
-def get_official_patch_notes_topics():
-    """以 Digital Extremes 官網 PC 更新日誌索引作為論壇失效時的正式備援。"""
-    response = SESSION.get(OFFICIAL_PATCH_NOTES_INDEX_URL, timeout=60)
-    response.raise_for_status()
-    soup = BeautifulSoup(response.text, "html.parser")
-    urls = []
-    for anchor in soup.select("a[href*='/patch-notes/pc/']"):
-        absolute = urljoin("https://www.warframe.com", anchor.get("href", ""))
-        parts = urlsplit(absolute)
-        if parts.netloc.lower() != "www.warframe.com":
-            continue
-        if not re.search(r"/(?:en|zh-hant)/patch-notes/pc/[^/]+/?$", parts.path, re.I):
-            continue
-        canonical = urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), "", ""))
-        if canonical not in urls:
-            urls.append(canonical)
-    # 只掃描最新主線更新及其後續熱修，避免論壇長期封鎖期間把舊版本歷史紀錄整批補發。
-    latest_main_index = next(
-        (
-            index for index, official_url in enumerate(urls)
-            if re.search(r"/\d+-\d+-0$", urlsplit(official_url).path)
-        ),
-        None,
-    )
-    urls = urls[:latest_main_index + 1] if latest_main_index is not None else urls[:20]
-    items = []
-    seen = load_seen()
-    for official_url in urls:
-        try:
-            title, body, discussion_url = _parse_official_patch_notes_page(official_url)
-            slug = urlsplit(official_url).path.rstrip("/").split("/")[-1]
-            version_digits = re.sub(r"\D", "", slug)
-            previously_seen_url = next(
-                (seen_url for seen_url in seen if version_digits and version_digits in unquote(seen_url)),
-                "",
-            )
-            forum_key = OFFICIAL_PATCH_NOTES_FORUM_URLS.get(slug) or previously_seen_url
-            items.append({
-                "title": title,
-                "url": forum_key or official_url,
-                "source_url": official_url,
-                "content": "",
-            })
-        except Exception as error:
-            print(f"官方網站更新日誌項目讀取失敗：{official_url} / {error}")
-    if not items:
-        raise RuntimeError("官方網站 PC 更新日誌索引未解析到可用公告")
-    print(f"Digital Extremes 官方網站 PC 更新日誌備援取得 {len(items)} 篇。")
-    return items
-
 FORUM_LISTING_URL = os.getenv("WARFRAME_FORUM_LISTING_URL", "").strip() or (
     "https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/"
 )
@@ -317,69 +207,6 @@ def _read_forum_page_via_reader(url):
             print(f"  Jina Reader 引擎 {engine} 未取得有效正文：{error}")
 
     raise RuntimeError("所有 Reader 引擎均未取得可驗證的繁中論壇正文；" + " | ".join(errors))
-
-
-def _read_forum_page_via_google_translate(url):
-    """最後備援仍讀取同一篇 forums.warframe.com 頁面，透過 Google 網頁翻譯代理取回。"""
-    parsed = urlsplit(url)
-    translated_url = (
-        f"https://{parsed.netloc.replace('.', '-')}.translate.goog{parsed.path}"
-        "?_x_tr_sl=auto&_x_tr_tl=zh-TW&_x_tr_hl=zh-TW"
-    )
-    response = requests.get(translated_url, headers=HEADERS, timeout=90)
-    response.raise_for_status()
-    title, body = _parse_topic_html(url, response.text)
-    cjk = _validate_traditional_forum_content(title, body)
-    print(
-        f"  Google 翻譯代理取得論壇正文：{len(body):,} 字元，繁中字數 {cjk:,}。"
-    )
-    return title, body
-
-
-TRADITIONAL_OFFICIAL_PATCH_NOTES_BY_TOPIC_ID = {
-    "1534662": "https://www.warframe.com/zh-hant/patch-notes/pc/45-0-0",
-    "1535663": "https://www.warframe.com/zh-hant/patch-notes/pc/45-0-1",
-}
-
-
-def _read_official_traditional_patch_notes(topic_url):
-    """論壇被封鎖時，測試官方 zh-Hant 版本頁是否提供同版繁中正文。"""
-    path = unquote(urlsplit(topic_url).path)
-    match = re.search(r"/topic/(\d+)-", path)
-    if not match or match.group(1) not in TRADITIONAL_OFFICIAL_PATCH_NOTES_BY_TOPIC_ID:
-        raise RuntimeError("這篇論壇主題沒有對應的官方繁中更新頁")
-    localized_url = TRADITIONAL_OFFICIAL_PATCH_NOTES_BY_TOPIC_ID[match.group(1)]
-    response = SESSION.get(localized_url, timeout=60)
-    response.raise_for_status()
-    soup = BeautifulSoup(response.text, "html.parser")
-    for tag in soup(["script", "style", "noscript", "nav", "footer", "header"]):
-        tag.decompose()
-
-    candidates = []
-    for selector in (
-        "article", "main", "[class*='patch-note']", "[class*='patchNote']",
-        "[class*='content']", "[class*='Content']", ".prose"
-    ):
-        for node in soup.select(selector):
-            text = node.get_text("\n", strip=True)
-            if len(text) > 300:
-                candidates.append((len(text), node))
-    if not candidates:
-        raise RuntimeError(f"官方繁中更新頁找不到正文容器：{localized_url}")
-
-    _, article = max(candidates, key=lambda pair: pair[0])
-    body = clean_html(str(article))
-    title = _topic_title_from_soup(soup, localized_url.rstrip("/").split("/")[-1])
-    cjk = _traditional_chinese_char_count(body)
-    if len(body) < 350 or cjk < 80 or _is_forum_challenge_page(title, body):
-        raise RuntimeError(
-            f"官方 zh-Hant 更新頁未回傳有效繁中正文：標題={title!r}，"
-            f"正文={len(body)} 字元，繁中字數 {cjk}"
-        )
-    print(
-        f"  官方 zh-Hant 更新頁備援成功：{len(body):,} 字元，繁中字數 {cjk:,}。"
-    )
-    return title, body
 
 
 def _read_forum_page_via_public_proxy(url):
@@ -582,7 +409,7 @@ def get_new_topics(seen):
         print(f"官方 PC Update Notes 列表備援失敗：{e}")
 
     if not rss_ok and not listing_ok:
-        raise RuntimeError("RSS、官方論壇分類頁及官方網站更新日誌索引均無法讀取；本輪視為來源失敗，不得判定為沒有新公告。")
+        raise RuntimeError("指定的繁中官方論壇 RSS 與分類頁均無法讀取；本輪視為來源失敗，不得判定為沒有新公告。")
 
     new_items = [item for url, item in by_url.items() if url not in seen]
     # Try to process older unseen topics before newer ones.
