@@ -93,7 +93,7 @@ def get_official_patch_notes_topics():
         try:
             title, body, discussion_url = _parse_official_patch_notes_page(official_url)
             slug = urlsplit(official_url).path.rstrip("/").split("/")[-1]
-            version_digits = re.sub(r"\\D", "", slug)
+            version_digits = re.sub(r"\D", "", slug)
             previously_seen_url = next(
                 (seen_url for seen_url in seen if version_digits and version_digits in unquote(seen_url)),
                 "",
