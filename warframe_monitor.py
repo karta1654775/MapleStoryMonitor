@@ -624,7 +624,12 @@ def _process_topic(item, seen, update_seen=True, official_fallback_url=""):
         )
         return False
 
-    print(f"  摘要來源：繁中官方論壇主題頁；正文 {len(body):,} 字元。")
+    source_label = (
+        "Digital Extremes 官方網站 PC 更新日誌"
+        if urlsplit(source_url).netloc.lower() == "www.warframe.com"
+        else "繁中官方論壇主題頁"
+    )
+    print(f"  摘要來源：{source_label}；正文 {len(body):,} 字元。")
     print(f"處理：{title}")
     summary = summarize_warframe(title, body, url)
     if not summary:
