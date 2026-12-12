@@ -1,0 +1,39 @@
+name: Warframe 官方來源連線測試
+run-name: Warframe 官方來源連線測試
+
+on:
+  push:
+    paths:
+      - "warframe_source_test.trigger"
+
+permissions:
+  contents: read
+
+jobs:
+  source-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 取得程式碼
+        uses: actions/checkout@v7
+      - name: 設定 Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: 安裝套件
+        run: python -m pip install -r requirements.txt
+      - name: 測試官方更新日誌索引與正文
+        env:
+          WARFRAME_RSS_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/.xml
+          WARFRAME_FORUM_LISTING_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/
+        run: |
+          python - <<'PY'
+          from warframe_monitor import get_official_patch_notes_topics
+          items = get_official_patch_notes_topics()
+          print(f"[SOURCE-TEST] 官方網站取得 {len(items)} 篇 PC 更新日誌")
+          for item in items[:5]:
+              print(f"[SOURCE-TEST] {item['title']} | {item.get('source_url')} | forum={item['url']}")
+          if not items or not items[0].get("source_url"):
+              raise SystemExit("[SOURCE-TEST-FAILED] 沒有取得可用官方更新日誌")
+          print("[SOURCE-TEST-PASS] 官方索引與至少一篇正文均可讀取")
+          PY
