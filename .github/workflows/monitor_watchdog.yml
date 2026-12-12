@@ -1,0 +1,37 @@
+name: 監控排程補漏 Watchdog
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "4/5 * * * *"
+      timezone: "Asia/Taipei"
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: monitor-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: 取得補漏腳本
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: 設定 Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: 檢查並補跑逾期監控
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WATCHDOG_REF: main
+        run: python scripts/workflow_watchdog.py
