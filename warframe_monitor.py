@@ -34,12 +34,16 @@ def _parse_official_patch_notes_page(url, html=None):
         html = response.text
     soup = BeautifulSoup(html, "html.parser")
     title = ""
-    for selector in ("main h1", "main h2", "h1", "h2"):
-        node = soup.select_one(selector)
-        if node:
-            title = node.get_text(" ", strip=True)
-            if title:
-                break
+    og_title = soup.select_one("meta[property='og:title']")
+    if og_title:
+        title = og_title.get("content", "").strip()
+    if not title:
+        for selector in ("main h3", "main h2", "h1", "h2", "h3"):
+            node = soup.select_one(selector)
+            if node:
+                title = node.get_text(" ", strip=True)
+                if title:
+                    break
     candidates = []
     for selector in ("article", "main", "[class*='patch-note']", "[class*='patchNote']", "[class*='content']"):
         for node in soup.select(selector):
