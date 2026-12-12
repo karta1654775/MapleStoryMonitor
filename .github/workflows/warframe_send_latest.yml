@@ -1,0 +1,65 @@
+name: Warframe 單篇紀錄重送
+run-name: Warframe 單篇紀錄重送 [mode=oneoff-send-latest]
+
+on:
+  push:
+    paths:
+      - "warframe_send_latest.trigger"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: warframe-monitor
+  cancel-in-progress: false
+
+jobs:
+  send-latest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUNBUFFERED: "1"
+      DISCORD_WARFRAME_WEBHOOK: ${{ secrets.DISCORD_WARFRAME_WEBHOOK }}
+      WARFRAME_SELECTED_TOPICS: "https://forums.warframe.com/topic/1535663-%E3%80%8A%E4%B8%96%E5%A4%96%E6%A1%90%E6%BA%90%E3%80%8B%E2%94%80%E2%94%80%E7%86%B1%E4%BF%AE-4501/"
+
+    steps:
+      - name: 取得程式碼
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: 設定 Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: 安裝 Python 套件
+        run: python -m pip install -r requirements.txt
+
+      - name: 檢查 Discord Webhook
+        shell: bash
+        run: |
+          test -n "$DISCORD_WARFRAME_WEBHOOK" || { echo "DISCORD_WARFRAME_WEBHOOK: MISSING"; exit 1; }
+          echo "Discord Webhook: OK"
+          echo "指定單篇紀錄：Warframe Hotfix 45.0.1"
+
+      - name: 發送最近一筆人工核對紀錄
+        run: python warframe_monitor.py --send-selected
+
+      - name: 儲存 Warframe 已讀紀錄
+        if: always()
+        shell: bash
+        run: |
+          if git diff --quiet -- warframe_seen.json; then
+            echo "warframe_seen.json 沒有變更，不需要 commit。"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add warframe_seen.json
+          git commit -m "chore: update Warframe seen state after one-off send"
+          git fetch origin main
+          git rebase origin/main
+          git push
