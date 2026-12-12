@@ -87,9 +87,18 @@ def get_official_patch_notes_topics():
         canonical = urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), "", ""))
         if canonical not in urls:
             urls.append(canonical)
+    # 只掃描最新主線更新及其後續熱修，避免論壇長期封鎖期間把舊版本歷史紀錄整批補發。
+    latest_main_index = next(
+        (
+            index for index, official_url in enumerate(urls)
+            if re.search(r"/\\d+-\\d+-0$", urlsplit(official_url).path)
+        ),
+        None,
+    )
+    urls = urls[:latest_main_index + 1] if latest_main_index is not None else urls[:20]
     items = []
     seen = load_seen()
-    for official_url in urls[:20]:
+    for official_url in urls:
         try:
             title, body, discussion_url = _parse_official_patch_notes_page(official_url)
             slug = urlsplit(official_url).path.rstrip("/").split("/")[-1]
