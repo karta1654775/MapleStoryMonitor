@@ -1,1 +1,1 @@
-verify latest release cycle only and prevent historical backfill
+test specified Traditional Chinese Warframe forum listing and topic extraction only
