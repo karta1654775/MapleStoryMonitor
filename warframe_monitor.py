@@ -311,31 +311,45 @@ def _parse_rss_with_html_fallback(raw_xml):
     return items
 
 
+def _parse_forum_listing_html(html):
+    """只從指定繁中論壇分類頁 HTML 擷取官方主題連結。"""
+    if not html or _is_forum_challenge_page("", clean_html(html)[:1200]):
+        raise RuntimeError("分類頁回傳 Cloudflare 防護頁，不是論壇列表")
+    soup = BeautifulSoup(html, "html.parser")
+    items = []
+    seen_urls = set()
+    for anchor in soup.select('a[href*="/topic/"]'):
+        href = anchor.get("href", "")
+        if not re.search(r"/topic/\d+-", href):
+            continue
+        url = normalize_url(href)
+        if urlsplit(url).netloc.lower() != "forums.warframe.com":
+            continue
+        title = anchor.get_text(" ", strip=True)
+        if not url or url in seen_urls or not title:
+            continue
+        if title.lower() in {"next", "previous", "share", "report"}:
+            continue
+        seen_urls.add(url)
+        items.append({"title": title, "url": url, "content": ""})
+    if not items:
+        raise RuntimeError("分類頁沒有解析到官方 topic 連結")
+    return items
+
+
 def get_forum_listing_topics():
-    """只讀指定的繁中論壇分類頁；不可切換成英文官網或翻譯來源。"""
+    """只讀指定的繁中論壇分類頁；代理僅轉送原始 HTML，不使用翻譯來源。"""
+    errors = []
     try:
         response = SESSION.get(FORUM_LISTING_URL, timeout=35)
         response.raise_for_status()
-        soup = BeautifulSoup(response.text, "html.parser")
-        items = []
-        seen_urls = set()
-        for anchor in soup.select('a[href*="/topic/"]'):
-            href = anchor.get("href", "")
-            if not re.search(r"/topic/\d+-", href):
-                continue
-            url = normalize_url(href)
-            title = anchor.get_text(" ", strip=True)
-            if not url or url in seen_urls or not title:
-                continue
-            if title.lower() in {"next", "previous", "share", "report"}:
-                continue
-            seen_urls.add(url)
-            items.append({"title": title, "url": url, "content": ""})
-        if items:
-            print(f"繁中官方 PC 更新日誌分類頁抓到 {len(items)} 個主題。")
-            return items
+        items = _parse_forum_listing_html(response.text)
+        print(f"繁中官方 PC 更新日誌分類頁抓到 {len(items)} 個主題。")
+        return items
     except Exception as direct_error:
+        errors.append(f"direct: {direct_error}")
         print(f"繁中分類頁直接讀取失敗：{direct_error}")
+
     try:
         _, markdown = _read_forum_page_via_reader(FORUM_LISTING_URL)
         items = []
@@ -346,18 +360,37 @@ def get_forum_listing_topics():
         for match in link_pattern.finditer(markdown):
             title = match.group(1).strip()
             url = normalize_url(match.group(2))
-            if title and url and url not in seen_urls:
+            if title and url and urlsplit(url).netloc.lower() == "forums.warframe.com" and url not in seen_urls:
                 seen_urls.add(url)
                 items.append({"title": title, "url": url, "content": ""})
         if items:
-            print(f"繁中官方 PC 更新日誌分類頁（Reader）抓到 {len(items)} 個主題。")
+            print(f"繁中官方 PC 更新日誌分類頁（Reader 原文）抓到 {len(items)} 個主題。")
             return items
+        raise RuntimeError("Reader 沒有解析到官方 topic 連結")
     except Exception as reader_error:
+        errors.append(f"reader: {reader_error}")
         print(f"Reader 無法讀取繁中分類頁：{reader_error}")
-    raise RuntimeError(
-        "指定的繁體中文官方論壇分類頁無法讀取；不改用英文官網、翻譯代理或其他語言來源。"
-    )
 
+    proxies = [
+        ("AllOrigins", "https://api.allorigins.win/raw", {"url": FORUM_LISTING_URL}),
+        ("CorsProxy", "https://corsproxy.io/", {"url": FORUM_LISTING_URL}),
+        ("CodeTabs", "https://api.codetabs.com/v1/proxy", {"quest": FORUM_LISTING_URL}),
+    ]
+    for name, endpoint, params in proxies:
+        try:
+            response = requests.get(endpoint, params=params, headers=HEADERS, timeout=90)
+            response.raise_for_status()
+            items = _parse_forum_listing_html(response.text)
+            print(f"{name} 轉送指定繁中論壇分類頁原始 HTML：取得 {len(items)} 個主題。")
+            return items
+        except Exception as proxy_error:
+            errors.append(f"{name}: {proxy_error}")
+            print(f"{name} 無法讀取繁中論壇分類頁：{proxy_error}")
+
+    raise RuntimeError(
+        "指定的繁體中文官方論壇分類頁無法讀取；不改用英文官網或翻譯來源。"
+        + " | ".join(errors)
+    )
 
 
 def get_new_topics(seen):
