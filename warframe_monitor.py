@@ -36,6 +36,7 @@ RSS_URL = os.getenv("WARFRAME_RSS_URL", "").strip() or (
 SEEN_FILE = "warframe_seen.json"
 DEFAULT_REPLAY_FILE = "warframe_replay.json"
 MAX_NEW_PER_RUN = int(os.getenv("WARFRAME_MAX_NEW_PER_RUN", "10"))
+MAX_FORUM_BACKLOG_TO_SEND = 2
 
 HEADERS = {
     "User-Agent": (
@@ -461,8 +462,11 @@ def extract_official_patch_topic(url):
 def get_new_topics(seen):
     """論壇繁中來源優先；論壇 RSS 與分類頁均不可用時，暫以 warframe.com 官方 PC 索引備援。"""
     by_url = {}
+    rss_order = []
+    forum_listing_items = []
     rss_ok = False
     listing_ok = False
+    forum_listing_ok = False
 
     try:
         response = SESSION.get(RSS_URL, timeout=35)
@@ -489,19 +493,25 @@ def get_new_topics(seen):
                     "url": url,
                     "content": clean_html(raw_content),
                 }
+                if url not in rss_order:
+                    rss_order.append(url)
 
         if not feed.entries:
             fallback_items = _parse_rss_with_html_fallback(raw_xml)
             print(f"RSS 寬鬆解析備援取得 {len(fallback_items)} 篇。")
             for item in fallback_items:
                 by_url[item["url"]] = item
+                if item["url"] not in rss_order:
+                    rss_order.append(item["url"])
     except Exception as e:
         print(f"RSS 讀取失敗：{e}")
 
     # Always cross-check the official listing; RSS may parse only part of a malformed feed.
     try:
-        for item in get_forum_listing_topics():
-            listing_ok = True
+        forum_listing_items = get_forum_listing_topics()
+        listing_ok = True
+        forum_listing_ok = True
+        for item in forum_listing_items:
             by_url.setdefault(item["url"], item)
     except Exception as e:
         print(f"官方 PC Update Notes 列表備援失敗：{e}")
@@ -519,8 +529,32 @@ def get_new_topics(seen):
     if not rss_ok and not listing_ok:
         raise RuntimeError("繁中論壇來源與 warframe.com 官方 PC 更新日誌均無法讀取；本輪視為來源失敗，不得判定為沒有新公告。")
 
+    if forum_listing_ok:
+        # RSS 與分類頁都屬於繁中論壇；以 RSS 最新順序優先，再補上分類頁中未出現在 RSS 的主題。
+        # 不比對英文官網與繁中論壇標題，避免不同語言／標題格式造成錯誤配對。
+        ordered_urls = []
+        for url in rss_order + [item["url"] for item in forum_listing_items]:
+            if url in by_url and url not in ordered_urls:
+                ordered_urls.append(url)
+
+        new_items = [by_url[url] for url in ordered_urls if url not in seen]
+        if len(new_items) > MAX_FORUM_BACKLOG_TO_SEND:
+            skipped_items = new_items[MAX_FORUM_BACKLOG_TO_SEND:]
+            for item in skipped_items:
+                seen.add(item["url"])
+            save_seen(seen)
+            print(
+                f"[BACKLOG-SKIP] 繁中論壇恢復後共有 {len(new_items)} 篇未讀公告，"
+                f"只保留最新 {MAX_FORUM_BACKLOG_TO_SEND} 篇；"
+                f"較舊的 {len(skipped_items)} 篇已標記略過，不再於後續掃描補發。"
+            )
+            new_items = new_items[:MAX_FORUM_BACKLOG_TO_SEND]
+
+        # ordered_urls 為新到舊；發送時反轉，讓保留的兩篇依舊到新順序送出。
+        return list(reversed(new_items))
+
     new_items = [item for url, item in by_url.items() if url not in seen]
-    # Try to process older unseen topics before newer ones.
+    # 英文官網備援目前只會回傳最新一篇公告；保留原本的舊到新處理順序。
     return list(reversed(new_items))
 
 
