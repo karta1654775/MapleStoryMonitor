@@ -132,20 +132,36 @@ def parse_timestamp(value: str) -> datetime:
 
 def inspect_monitor(repo: str, branch: str, token: str, monitor: dict, now: datetime):
     workflow = quote(monitor["file"], safe="")
-    runs_url = (
+    runs_base_url = (
         f"{API_ROOT}/repos/{repo}/actions/workflows/{workflow}/runs"
-        f"?branch={quote(branch, safe='')}&per_page=20"
+        f"?branch={quote(branch, safe='')}"
     )
-    payload = github_request("GET", runs_url, token)
-    all_runs = payload.get("workflow_runs", []) if isinstance(payload, dict) else []
+
+    # Query each event separately. A busy workflow (especially Warframe, where
+    # many push-triggered maintenance/test runs can occur) must not crowd
+    # scheduled executions out of the first page and make the watchdog think
+    # the schedule has stopped.
+    scheduled_payload = github_request(
+        "GET", f"{runs_base_url}&event=schedule&per_page=20", token
+    )
+    dispatch_payload = github_request(
+        "GET", f"{runs_base_url}&event=workflow_dispatch&per_page=20", token
+    )
+    scheduled_runs = (
+        scheduled_payload.get("workflow_runs", [])
+        if isinstance(scheduled_payload, dict) else []
+    )
+    dispatch_runs = (
+        dispatch_payload.get("workflow_runs", [])
+        if isinstance(dispatch_payload, dict) else []
+    )
 
     # Only normal-mode workflow_dispatch runs count as real monitor executions.
     # Each monitor workflow sets run-name with [mode=<input mode>].
     # Older dispatches without this marker and all test/replay modes are ignored.
     normal_dispatch_runs = [
-        run for run in all_runs
-        if run.get("event") == "workflow_dispatch"
-        and run.get("created_at")
+        run for run in dispatch_runs
+        if run.get("created_at")
         and "[mode=normal]" in str(run.get("display_title") or "")
     ]
 
@@ -162,11 +178,7 @@ def inspect_monitor(repo: str, branch: str, token: str, monitor: dict, now: date
 
     # Scheduled runs are normal scans; only explicitly labelled normal dispatches count.
     # Warframe push-triggered replay and dedicated one-off sends are excluded.
-    runs = [
-        run for run in all_runs
-        if run.get("event") == "schedule"
-        or run in normal_dispatch_runs
-    ]
+    runs = scheduled_runs + normal_dispatch_runs
     runs.sort(key=lambda run: run.get("created_at", ""), reverse=True)
 
     latest = runs[0] if runs else None
