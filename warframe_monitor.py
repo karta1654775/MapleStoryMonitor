@@ -562,7 +562,7 @@ def _process_topic(item, seen, update_seen=True, official_fallback_url=""):
 
     print(f"  摘要來源：{'warframe.com 官方 PC 備援（英文原文，將翻譯整理）' if source_type == 'official_en' else '指定的繁體中文官方論壇'}；正文 {len(body):,} 字元。")
     print(f"處理：{title}")
-    summary = summarize_warframe(title, body, url)
+    summary = summarize_warframe(title, body, url, source_language="en" if source_type == "official_en" else "zh-TW")
     if not summary:
         print("  Gemini 摘要未通過完整性檢查，跳過且不標記已讀。")
         return False
