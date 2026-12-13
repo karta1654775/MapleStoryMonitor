@@ -22,6 +22,10 @@ from discord_sender import send_discord, test_discord_webhook
 
 
 BASE_URL = "https://forums.warframe.com"
+OFFICIAL_PATCH_NOTES_BASE = "https://www.warframe.com"
+OFFICIAL_PATCH_NOTES_LISTING_URL = os.getenv("WARFRAME_OFFICIAL_PATCH_NOTES_URL", "").strip() or (
+    "https://www.warframe.com/zh-hant/patch-notes/pc"
+)
 
 FORUM_LISTING_URL = os.getenv("WARFRAME_FORUM_LISTING_URL", "").strip() or (
     "https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/"
@@ -393,8 +397,66 @@ def get_forum_listing_topics():
     )
 
 
+def _parse_official_patch_listing(html):
+    """讀取 warframe.com PC 更新日誌索引；僅作論壇不可用時的英文備援。"""
+    soup = BeautifulSoup(html or "", "html.parser")
+    items = []
+    seen_urls = set()
+    for anchor in soup.select('a[href*="/patch-notes/pc/"]'):
+        href = urljoin(OFFICIAL_PATCH_NOTES_BASE, anchor.get("href", ""))
+        parsed = urlsplit(href)
+        if parsed.netloc.lower() != "www.warframe.com" or not re.search(r"/patch-notes/pc/[^/?#]+", parsed.path):
+            continue
+        url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", ""))
+        if url in seen_urls:
+            continue
+        title = anchor.get_text(" ", strip=True)
+        if not title:
+            parent = anchor.parent
+            title = parent.get_text(" ", strip=True) if parent else ""
+        if not title:
+            continue
+        seen_urls.add(url)
+        items.append({"title": title, "url": url, "content": "", "source_type": "official_en"})
+    if not items:
+        raise RuntimeError("warframe.com PC 更新日誌索引沒有解析到公告連結")
+    return items
+
+
+def get_official_patch_listing_topics():
+    response = requests.get(OFFICIAL_PATCH_NOTES_LISTING_URL, headers=HEADERS, timeout=45)
+    response.raise_for_status()
+    items = _parse_official_patch_listing(response.text)
+    print(f"warframe.com PC 更新日誌索引取得 {len(items)} 篇公告。")
+    return items
+
+
+def extract_official_patch_topic(url):
+    """讀取 warframe.com 官方 PC 更新日誌正文；正文通常為英文，交由摘要器翻譯整理。"""
+    parsed = urlsplit(url)
+    if parsed.netloc.lower() != "www.warframe.com" or not parsed.path.startswith("/zh-hant/patch-notes/pc/"):
+        raise RuntimeError(f"拒絕非預期的官方備援網址：{url}")
+    response = requests.get(url, headers=HEADERS, timeout=45)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "html.parser")
+    for node in soup(["script", "style", "noscript", "nav", "footer"]):
+        node.decompose()
+    title = _topic_title_from_soup(soup, url.rstrip("/").split("/")[-1])
+    candidates = soup.select("main, article, .patch-notes, [class*='patch-notes']")
+    candidates = [node for node in candidates if len(node.get_text(" ", strip=True)) > 300]
+    if candidates:
+        content_node = max(candidates, key=lambda node: len(node.get_text(" ", strip=True)))
+    else:
+        content_node = soup.body or soup
+    body = clean_html(str(content_node))
+    body = re.sub(r"(?m)^.*(?:最新動向|商店|社群|指南|跟其他 Tenno 接通|保留所有權利).*$", "", body)
+    if len(body) < 350 or _is_forum_challenge_page(title, body):
+        raise RuntimeError(f"官方備援正文不足或為防護頁：{len(body)} 字元")
+    return title, body
+
+
 def get_new_topics(seen):
-    """合併 RSS 與官方論壇列表，去重後只回傳未記錄的主題。"""
+    """論壇繁中來源優先；論壇 RSS 與分類頁均不可用時，暫以 warframe.com 官方 PC 索引備援。"""
     by_url = {}
     rss_ok = False
     listing_ok = False
@@ -441,8 +503,22 @@ def get_new_topics(seen):
     except Exception as e:
         print(f"官方 PC Update Notes 列表備援失敗：{e}")
 
+    if not listing_ok:
+        try:
+            official_items = get_official_patch_listing_topics()
+            if not rss_ok:
+                by_url = {item["url"]: item for item in official_items}
+                print("[SOURCE-FALLBACK] 繁中論壇 RSS／分類頁無法使用，改用 warframe.com 官方 PC 更新日誌。")
+            else:
+                # RSS 若可用，僅在論壇列表不可用時補充官方站索引；論壇主題仍優先。
+                for item in official_items:
+                    by_url.setdefault(item["url"], item)
+            listing_ok = True
+        except Exception as official_error:
+            print(f"warframe.com 官方 PC 更新日誌備援失敗：{official_error}")
+
     if not rss_ok and not listing_ok:
-        raise RuntimeError("指定的繁中官方論壇 RSS 與分類頁均無法讀取；本輪視為來源失敗，不得判定為沒有新公告。")
+        raise RuntimeError("繁中論壇來源與 warframe.com 官方 PC 更新日誌均無法讀取；本輪視為來源失敗，不得判定為沒有新公告。")
 
     new_items = [item for url, item in by_url.items() if url not in seen]
     # Try to process older unseen topics before newer ones.
@@ -455,33 +531,37 @@ def _is_major_update_title(title):
 
 
 def _process_topic(item, seen, update_seen=True, official_fallback_url=""):
-    """只以使用者指定的繁中論壇主題頁作摘要來源；來源不可用就停止，不切換語言。"""
-    url = normalize_url(item.get("url", ""))
-    source_url = normalize_url(item.get("source_url") or url)
+    """繁中論壇正文優先；僅論壇列表不可用時才處理 warframe.com 英文備援。"""
+    url = str(item.get("url", "")).strip()
+    source_type = item.get("source_type", "forum")
     title = item.get("title", "") or url
     try:
-        if urlsplit(source_url).netloc.lower() != "forums.warframe.com":
-            raise RuntimeError(f"拒絕非指定論壇來源：{source_url}")
-        page_title, body = extract_topic(source_url)
+        if source_type == "official_en":
+            page_title, body = extract_official_patch_topic(url)
+        else:
+            source_url = normalize_url(item.get("source_url") or url)
+            if urlsplit(source_url).netloc.lower() != "forums.warframe.com":
+                raise RuntimeError(f"拒絕非指定論壇來源：{source_url}")
+            page_title, body = extract_topic(source_url)
+            url = source_url
         if page_title:
             title = page_title
     except Exception as error:
-        print(f"  繁中論壇主題正文讀取失敗；不改抓英文來源、不發送：{error}")
+        print(f"  公告正文讀取失敗；不標記已讀：{error}")
         return False
 
-    chinese_count = _traditional_chinese_char_count(body)
     if not body or len(body) < 300 or _is_forum_challenge_page(title, body):
-        print(f"  官方更新日誌正文不足或來源回傳防護頁，跳過且不標記已讀：{source_url}")
+        print(f"  官方更新日誌正文不足或來源回傳防護頁，跳過且不標記已讀：{url}")
         return False
 
-    if _is_major_update_title(title) and len(body) < 5000:
+    if source_type != "official_en" and _is_major_update_title(title) and len(body) < 5000:
         print(
             f"  大型版本更新正文只有 {len(body)} 字元；"
             "未達完整公告門檻，跳過且不標記已讀。"
         )
         return False
 
-    print(f"  摘要來源：指定的繁體中文官方論壇主題頁；正文 {len(body):,} 字元。")
+    print(f"  摘要來源：{'warframe.com 官方 PC 備援（英文原文，將翻譯整理）' if source_type == 'official_en' else '指定的繁體中文官方論壇'}；正文 {len(body):,} 字元。")
     print(f"處理：{title}")
     summary = summarize_warframe(title, body, url)
     if not summary:
