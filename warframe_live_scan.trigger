@@ -1,1 +1,1 @@
-retry latest official source recovery scan after validator fix
+run forum-first scan with warframe.com latest-hotfix fallback; send newest unseen announcement
