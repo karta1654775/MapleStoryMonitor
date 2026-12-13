@@ -1,1 +1,1 @@
-run forum-first scan with warframe.com latest-hotfix fallback; send newest unseen announcement
+retry latest Warframe PC announcement using forum-first and chunked English fallback translation; send only after validation
