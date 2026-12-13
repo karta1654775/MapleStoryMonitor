@@ -468,12 +468,12 @@ def _summarize_warframe_fast(prompt, max_output_tokens, max_models=2):
     )
 
 
-def _inventory_one_chunk(title, url, chunk, index, total):
+def _inventory_one_chunk(title, url, chunk, index, total, max_output_tokens=CHUNK_OUTPUT_TOKENS):
     started = time.monotonic()
     print(f"盤點第 {index}/{total} 段（{len(chunk):,} 字元）開始...", flush=True)
     prompt = build_chunk_inventory_prompt(title, url, chunk, index, total)
     note, model_used = _summarize_warframe_fast(
-        prompt, max_output_tokens=CHUNK_OUTPUT_TOKENS, max_models=2
+        prompt, max_output_tokens=max_output_tokens, max_models=2
     )
     if not note or len(note.strip()) < 60:
         raise RuntimeError(f"第 {index} 段盤點內容不足")
@@ -499,12 +499,16 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
     try:
         print(f"Warframe 原文長度：{len(body):,} 字元。", flush=True)
 
-        # 即使模型或來源保留英文任務名稱，也先套用繁中官方用語。
-        if len(body) > MULTI_PASS_THRESHOLD:
-            chunks = split_source_into_chunks(body)
+        # 英文備援公告即使只有中等長度，也先分段翻譯盤點，避免單次摘要被 MAX_TOKENS 截斷。
+        english_fallback_multipass = source_language == "en" and len(body) > 8000
+        use_multipass = len(body) > MULTI_PASS_THRESHOLD or english_fallback_multipass
+        if use_multipass:
+            chunk_limit = 6000 if english_fallback_multipass else CHUNK_SIZE_CHARS
+            chunk_output_tokens = 2200 if english_fallback_multipass else CHUNK_OUTPUT_TOKENS
+            chunks = split_source_into_chunks(body, limit=chunk_limit)
             print(
-                f"大型更新啟用並行分段盤點：共 {len(chunks)} 段，"
-                f"每段最多 {CHUNK_SIZE_CHARS:,} 字元，同時處理 {MAX_PARALLEL_CHUNKS} 段。",
+                f"{'英文備援公告' if english_fallback_multipass else '大型更新'}啟用分段盤點：共 {len(chunks)} 段，"
+                f"每段最多 {chunk_limit:,} 字元，同時處理 {MAX_PARALLEL_CHUNKS} 段。",
                 flush=True,
             )
             results = {}
@@ -512,7 +516,10 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
             # Two concurrent requests reduce wall-clock time while avoiding an excessive burst.
             with ThreadPoolExecutor(max_workers=MAX_PARALLEL_CHUNKS) as executor:
                 futures = [
-                    executor.submit(_inventory_one_chunk, title, url, chunk, index, len(chunks))
+                    executor.submit(
+                        _inventory_one_chunk, title, url, chunk, index, len(chunks),
+                        max_output_tokens=chunk_output_tokens,
+                    )
                     for index, chunk in enumerate(chunks, start=1)
                 ]
                 for future in as_completed(futures):
