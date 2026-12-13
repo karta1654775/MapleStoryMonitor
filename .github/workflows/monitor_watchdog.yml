@@ -7,7 +7,7 @@ on:
       - "scripts/workflow_watchdog.py"
       - ".github/workflows/monitor_watchdog.yml"
   schedule:
-    - cron: "4/5 * * * *"
+    - cron: "4,9,14,19,24,29,34,39,44,49,54,59 * * * *"
       timezone: "Asia/Taipei"
 
 permissions:
