@@ -19,7 +19,7 @@ on:
         type: string
         default: "https://playvalorant.com/zh-tw/news/game-updates/valorant-patch-notes-13-06/"
   schedule:
-    - cron: "10,25,40,55 * * * *"
+    - cron: "12,27,42,57 * * * *"
       timezone: "Asia/Taipei"
 
 permissions:
