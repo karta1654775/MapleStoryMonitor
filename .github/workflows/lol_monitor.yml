@@ -15,7 +15,7 @@ on:
           - test-latest-3
 
   schedule:
-    - cron: "7/20 * * * *"
+    - cron: "7,27,47 * * * *"
       timezone: "Asia/Taipei"
 
 permissions:
