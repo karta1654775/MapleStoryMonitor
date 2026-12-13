@@ -1,5 +1,5 @@
-name: Warframe 最新繁中論壇公告補掃
-run-name: Warframe 最新繁中論壇公告補掃 [mode=oneoff-forum-only]
+name: Warframe 最新公告掃描（繁中論壇優先／官方網站備援）
+run-name: Warframe 最新公告掃描 [mode=forum-first-official-fallback]
 
 on:
   push:
@@ -26,6 +26,7 @@ jobs:
       WARFRAME_RSS_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/.xml
       WARFRAME_FORUM_LISTING_URL: https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/
       WARFRAME_MAX_NEW_PER_RUN: "10"
+      WARFRAME_OFFICIAL_PATCH_NOTES_URL: https://www.warframe.com/zh-hant/patch-notes/pc
     steps:
       - name: 取得程式碼
         uses: actions/checkout@v7
@@ -43,7 +44,7 @@ jobs:
         run: |
           test -n "$GEMINI_API_KEY" || { echo "GEMINI_API_KEY: MISSING"; exit 1; }
           test -n "$DISCORD_WARFRAME_WEBHOOK" || { echo "DISCORD_WARFRAME_WEBHOOK: MISSING"; exit 1; }
-      - name: 使用官方備援來源補掃並發送
+      - name: 優先讀取繁中論壇；論壇不可用時使用 warframe.com 官方 PC 備援
         run: python warframe_monitor.py --scan-once
       - name: 儲存已讀紀錄
         if: always()
