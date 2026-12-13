@@ -189,12 +189,27 @@ def inspect_monitor(repo: str, branch: str, token: str, monitor: dict, now: date
         created_at = parse_timestamp(latest["created_at"])
         age_minutes = (now - created_at).total_seconds() / 60
         status = latest.get("status", "unknown")
+        conclusion = latest.get("conclusion")
         run_number = latest.get("run_number", "?")
         print(
             f"[{monitor['name']}] 最近執行 #{run_number}，狀態={status}，"
-            f"距今 {max(age_minutes, 0):.1f} 分鐘；補跑門檻 {monitor['stale_minutes']} 分鐘。"
+            f"結果={conclusion or '尚未結束'}，距今 {max(age_minutes, 0):.1f} 分鐘；"
+            f"補跑門檻 {monitor['stale_minutes']} 分鐘。"
         )
-        if age_minutes < monitor["stale_minutes"]:
+
+        # A completed failed/cancelled run is not a healthy heartbeat.
+        # Retry it instead of waiting for the full stale interval. The
+        # normal-dispatch cooldown above prevents rapid repeated dispatches.
+        failed_completion = (
+            status == "completed"
+            and conclusion not in (None, "success", "neutral", "skipped")
+        )
+        if failed_completion:
+            print(
+                f"[{monitor['name']}] 最近一次執行未成功（{conclusion}），"
+                "不視為有效排程心跳，準備補跑。"
+            )
+        elif age_minutes < monitor["stale_minutes"]:
             print(f"[{monitor['name']}] 尚未逾期，不補跑。")
             return
 
