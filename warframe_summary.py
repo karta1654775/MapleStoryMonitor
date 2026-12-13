@@ -485,7 +485,7 @@ def _inventory_one_chunk(title, url, chunk, index, total):
     return index, f"【第 {index}/{total} 段盤點】\n{note}"
 
 
-def summarize_warframe(title, body, url):
+def summarize_warframe(title, body, url, source_language="zh-TW"):
     if not _api_key():
         print("Gemini 摘要失敗：未設定 GEMINI_API_KEY", flush=True)
         return None
@@ -541,6 +541,9 @@ def summarize_warframe(title, body, url):
             )
             print(f"Warframe 摘要使用模型：{model_used}", flush=True)
 
+        if source_language == "en":
+            result = normalize_warframe_summary_language(result)
+
         if _validate_warframe_summary(result, title=title, source_length=len(body)):
             print(
                 f"Warframe 摘要完整性檢查通過：{len(result)} 字元；"
@@ -557,6 +560,9 @@ def summarize_warframe(title, body, url):
             max_models=1,
         )
         print(f"Warframe 重整摘要模型：{repair_model}", flush=True)
+
+        if source_language == "en":
+            repaired = normalize_warframe_summary_language(repaired)
 
         if _validate_warframe_summary(repaired, title=title, source_length=len(body)):
             print(
