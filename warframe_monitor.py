@@ -418,9 +418,12 @@ def _parse_official_patch_listing(html):
             continue
         seen_urls.add(url)
         items.append({"title": title, "url": url, "content": "", "source_type": "official_en"})
-    if not items:
+    hotfix_items = [item for item in items if re.search(r"hotfix|熱修", item.get("title", ""), re.IGNORECASE)]
+    # 備援時只處理索引中最新的一篇熱修，避免把舊版本當成新公告重複發送。
+    latest_items = hotfix_items[:1] if hotfix_items else items[:1]
+    if not latest_items:
         raise RuntimeError("warframe.com PC 更新日誌索引沒有解析到公告連結")
-    return items
+    return latest_items
 
 
 def get_official_patch_listing_topics():
@@ -506,13 +509,9 @@ def get_new_topics(seen):
     if not listing_ok:
         try:
             official_items = get_official_patch_listing_topics()
-            if not rss_ok:
-                by_url = {item["url"]: item for item in official_items}
-                print("[SOURCE-FALLBACK] 繁中論壇 RSS／分類頁無法使用，改用 warframe.com 官方 PC 更新日誌。")
-            else:
-                # RSS 若可用，僅在論壇列表不可用時補充官方站索引；論壇主題仍優先。
-                for item in official_items:
-                    by_url.setdefault(item["url"], item)
+            # 分類頁失效時，整批切換到官方站最新一篇熱修；不混用無法讀取正文的論壇 RSS 項目。
+            by_url = {item["url"]: item for item in official_items}
+            print("[SOURCE-FALLBACK] 繁中論壇分類頁不可用，改用 warframe.com 官方 PC 最新公告。")
             listing_ok = True
         except Exception as official_error:
             print(f"warframe.com 官方 PC 更新日誌備援失敗：{official_error}")
