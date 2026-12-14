@@ -408,7 +408,10 @@ def _parse_official_patch_listing(html):
         parsed = urlsplit(href)
         if parsed.netloc.lower() != "www.warframe.com" or not re.search(r"/patch-notes/pc/[^/?#]+", parsed.path):
             continue
-        url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", ""))
+        # 與 load_seen() 使用相同的 URL 正規化規則（包含結尾斜線）。
+        # 否則官方備援列表的無斜線 URL 會與 seen.json 的有斜線 URL 比對失敗，
+        # 導致論壇 403 時每輪重複發送同一篇英文備援公告。
+        url = normalize_url(urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", "")))
         if url in seen_urls:
             continue
         title = anchor.get_text(" ", strip=True)
@@ -553,7 +556,10 @@ def get_new_topics(seen):
         # ordered_urls 為新到舊；發送時反轉，讓保留的兩篇依舊到新順序送出。
         return list(reversed(new_items))
 
-    new_items = [item for url, item in by_url.items() if url not in seen]
+    new_items = [
+        item for url, item in by_url.items()
+        if normalize_url(url) not in seen
+    ]
     # 英文官網備援目前只會回傳最新一篇公告；保留原本的舊到新處理順序。
     return list(reversed(new_items))
 
@@ -565,7 +571,8 @@ def _is_major_update_title(title):
 
 def _process_topic(item, seen, update_seen=True, official_fallback_url=""):
     """繁中論壇正文優先；僅論壇列表不可用時才處理 warframe.com 英文備援。"""
-    url = str(item.get("url", "")).strip()
+    # 所有來源在比對 seen 與寫回紀錄前統一正規化，避免斜線差異造成重複發送。
+    url = normalize_url(str(item.get("url", "")).strip())
     source_type = item.get("source_type", "forum")
     title = item.get("title", "") or url
     try:
