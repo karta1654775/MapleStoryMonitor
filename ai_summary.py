@@ -4,6 +4,14 @@ import time
 
 DEFAULT_MODEL = "gemini-3.6-flash"
 # 依序嘗試；主要模型忙碌/暫時不可用時自動切換。
+_DAILY_QUOTA_EXHAUSTED_MODELS = set()
+
+
+def _is_daily_quota_exhausted(error):
+    message = str(error).lower()
+    return "requests per day limit exceeded" in message or "per-day quota" in message or "per day quota" in message
+
+
 DEFAULT_FALLBACK_MODELS = [
     "gemini-3.8-flash",
     "gemini-3.7-flash",
@@ -91,6 +99,10 @@ def _summarize_with_fallback(
         models = models[:max(1, int(max_models))]
 
     for index, model in enumerate(models, start=1):
+        if model in _DAILY_QUOTA_EXHAUSTED_MODELS:
+            print(f"Gemini {model} 本次執行已確認每日額度耗盡，跳過後續重複請求。", flush=True)
+            errors.append(f"{model}: 本次執行已達每日額度上限")
+            continue
         if index > 1:
             print(f"Gemini 模型 {models[index-2]} 暫時不可用，切換到 {model}（{index}/{len(models)}）...", flush=True)
         try:
@@ -111,6 +123,9 @@ def _summarize_with_fallback(
                 return result, model
         except Exception as e:
             errors.append(f"{model}: {e}")
+            if _is_daily_quota_exhausted(e):
+                _DAILY_QUOTA_EXHAUSTED_MODELS.add(model)
+                print(f"Gemini {model} 已確認每日額度耗盡；本次 Workflow 後續摘要將直接跳過此模型。", flush=True)
             print(f"Gemini {model} 失敗：{e}", flush=True)
     raise RuntimeError("；".join(errors))
 
