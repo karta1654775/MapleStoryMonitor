@@ -518,6 +518,27 @@ def get_forum_listing_topics():
         errors.append(f"reader: {reader_error}")
         print(f"Reader 無法讀取繁中分類頁：{reader_error}")
 
+    try:
+        parsed = urlsplit(normalize_url(FORUM_LISTING_URL))
+        translate_host = parsed.netloc.replace(".", "-") + ".translate.goog"
+        translated_listing_url = urlunsplit((
+            "https",
+            translate_host,
+            parsed.path,
+            "_x_tr_sl=zh-TW&_x_tr_tl=zh-TW&_x_tr_hl=zh-TW",
+            "",
+        ))
+        response = requests.get(translated_listing_url, headers=HEADERS, timeout=90)
+        response.raise_for_status()
+        items = _parse_forum_listing_html(response.text)
+        if not items:
+            raise RuntimeError("Google Translate 代理沒有解析到官方 topic 連結")
+        print(f"Google Translate 同語系代理讀取繁中官方分類頁：取得 {len(items)} 個主題。")
+        return items
+    except Exception as translate_error:
+        errors.append(f"Google Translate: {translate_error}")
+        print(f"Google Translate 無法讀取繁中分類頁：{translate_error}")
+
     proxies = [
         ("AllOrigins", "https://api.allorigins.win/raw", {"url": FORUM_LISTING_URL}),
         ("CorsProxy", "https://corsproxy.io/", {"url": FORUM_LISTING_URL}),
