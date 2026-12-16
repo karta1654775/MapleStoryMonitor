@@ -498,7 +498,7 @@ def _repair_prompt(title, source_text, url, previous):
 【上一版僅供辨認遺漏，不可當作唯一依據】
 {(previous or "")[:8000]}
 
-大型主線更新須比熱修更完整：最終摘要至少 4,800 個字元；重點摘要至少 7 點、改動與調整至少 8 個「第一層」條列、修正至少 6 點。涵蓋任務解鎖、新星圖與區域、各任務類型、集團與經濟、戰甲／武器、傷害／Mod／賦能、商店外觀、效能與各類修正。保留名稱、數字、限制及取得方式；Discord 會自動分段，不要刻意壓短。
+大型主線更新須比熱修更完整：最終摘要至少 4,800 個字元；重點摘要至少 8 點、改動與調整至少 12 個「第一層」條列、修正至少 8 點。涵蓋任務解鎖、新星圖與區域、各任務類型、集團與經濟、戰甲／武器、傷害／Mod／賦能、商店外觀、效能與各類修正。保留名稱、數字、限制及取得方式；Discord 會自動分段，不要刻意壓短。
 【特別注意第一層條列數與篇幅】
 - 「⚖️ 改動與調整」不可把多個不同系統／區域／裝備的改動塞進同一個第一層條列，再用子項目代替；每個不同的改動主題都要各自使用以「- 」開頭的第一層條列。
 - 若原文有 8 個以上不同改動主題，必須至少列出 8 個第一層條列；可在每條下方補充子項目，但不能用子項目取代第一層項目。
@@ -672,6 +672,57 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
                     "不再用單次總結壓縮全部盤點內容。",
                     flush=True,
                 )
+
+                # 若單一區塊未達第一層條列門檻，只重做該區塊；
+                # 保留已合格區塊，避免整份重整時把摘要大幅縮短。
+                section_heading_map = {
+                    "summary": "📌 重點摘要",
+                    "changes": "⚖️ 改動與調整",
+                    "fixes": "🐛 修正的問題",
+                }
+                section_minimums = {"summary": 8, "changes": 12, "fixes": 8}
+                for section_key in ("summary", "changes", "fixes"):
+                    heading = section_heading_map[section_key]
+                    current_section = section_results[section_key]
+                    current_count = _section_bullet_count(current_section, heading)
+                    if current_count >= section_minimums[section_key]:
+                        continue
+                    print(
+                        f"大型主線區塊 {heading} 第一層條列不足 "
+                        f"{current_count}/{section_minimums[section_key]}，只重整此區塊。",
+                        flush=True,
+                    )
+                    targeted_prompt = _build_final_section_prompt(
+                        title, source_for_final, url, section_key
+                    ) + (
+                        f"\\n【本區塊修正要求】\\n上一版只有 {current_count} 個第一層條列，"
+                        f"至少需要 {section_minimums[section_key]} 個。請保留正確內容，"
+                        "把不同主題拆成獨立的「- 」第一層條列；不可用子項目取代。"
+                        "只根據逐段盤點，不得為湊數捏造內容。"
+                    )
+                    targeted_text, targeted_model = _summarize_warframe_fast(
+                        targeted_prompt,
+                        max_output_tokens=3000 if section_key == "summary" else (
+                            6500 if section_key == "changes" else 5000
+                        ),
+                    )
+                    targeted_count = _section_bullet_count(targeted_text or "", heading)
+                    if targeted_text and targeted_count >= section_minimums[section_key]:
+                        section_results[section_key] = targeted_text.strip()
+                        print(
+                            f"大型主線區塊定向修整通過：{heading}；"
+                            f"{len(targeted_text)} 字元；模型 {targeted_model}",
+                            flush=True,
+                        )
+                    else:
+                        print(
+                            f"大型主線區塊定向修整未達標：{heading}；"
+                            f"{targeted_count}/{section_minimums[section_key]}；保留原區塊。",
+                            flush=True,
+                        )
+                result = "\\n\\n".join(
+                    section_results[key] for key in ("summary", "changes", "fixes")
+                )
             else:
                 final_prompt = _build_final_from_inventory(title, source_for_final, url)
                 print("所有分段盤點完成，開始整合最終懶人包...", flush=True)
@@ -742,7 +793,7 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
             final_repair += (
                 "\n【上一輪具體未通過項目】\n- "
                 + "\n- ".join(issues or ["請重新檢查四個區塊、條列數與總字數"])
-                + "\n請直接修正以上問題。尤其「改動與調整」必須拆成至少 8 個以「- 」開頭的第一層條列；"
+                + "\n請直接修正以上問題。尤其「改動與調整」必須拆成至少 12 個以「- 」開頭的第一層條列；"
                 "最終摘要至少 4,800 字元。不要刪減原有正確內容，不要添加原文沒有的資訊。"
             )
             final_repaired, final_repair_model = _summarize_warframe_fast(
