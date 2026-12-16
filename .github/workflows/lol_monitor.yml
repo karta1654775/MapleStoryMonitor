@@ -2,6 +2,13 @@ name: 英雄聯盟版更公告監控
 run-name: 英雄聯盟版更公告監控 [mode=${{ inputs.mode || 'normal' }}]
 
 on:
+  push:
+    paths:
+      - "lol_monitor.py"
+      - "lol_summary.py"
+      - "ai_summary.py"
+      - "retry_state.py"
+      - ".github/workflows/lol_monitor.yml"
   workflow_dispatch:
     inputs:
       mode:
@@ -38,7 +45,7 @@ jobs:
       DISCORD_LOL_WEBHOOK: ${{ secrets.DISCORD_LOL_WEBHOOK }}
       LOL_LISTING_URL: ${{ vars.LOL_LISTING_URL }}
 
-      RUN_MODE: ${{ inputs.mode || 'normal' }}
+      RUN_MODE: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy-scan]') && 'normal' || inputs.mode || 'normal' }}
 
     steps:
       - name: 取得程式碼
