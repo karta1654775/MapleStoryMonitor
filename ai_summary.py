@@ -134,10 +134,16 @@ def _summarize_with_fallback(
     timeout=60,
     retry_delays=None,
     tools=None,
+    start_from_model=None,
 ):
-    """一般模型失敗即切換；只有 Flash Lite 允許一次重試。"""
+    """一般模型失敗即切換；只有 Flash Lite 允許一次重試。
+
+    start_from_model 僅供明確指定的呼叫端使用；未指定時維持原始備援順序。
+    """
     errors = []
     models = _models()
+    if start_from_model in models:
+        models = models[models.index(start_from_model):]
     # 不因 max_models 預設值截斷備援鏈；保留參數僅供明確限制的舊呼叫端。
     if max_models is not None:
         models = models[:max(1, int(max_models))]
