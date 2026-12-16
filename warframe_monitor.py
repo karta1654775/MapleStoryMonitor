@@ -1218,16 +1218,27 @@ def run_replay_file(path=DEFAULT_REPLAY_FILE):
                         f"依據={source_basis}；{len(summary):,} 字元、繁中字數 {cjk:,}"
                     )
                 else:
-                    # Default replay path: read the actual Traditional Chinese forum page.
-                    title, body = extract_topic(forum_url)
-                    cjk = _validate_traditional_forum_content(title, body)
+                    source_type = str(item.get("source_type") or "forum")
+                    if source_type == "official_en":
+                        title, body = extract_official_patch_topic(forum_url)
+                        print(
+                            f"[REPLAY-SOURCE] warframe.com 官方 PC 英文原文 "
+                            f"{len(body):,} 字元；標題={title}"
+                        )
+                    else:
+                        # Default replay path: read the actual Traditional Chinese forum page.
+                        title, body = extract_topic(forum_url)
+                        cjk = _validate_traditional_forum_content(title, body)
+                        print(
+                            f"[REPLAY-SOURCE] 繁中論壇原文 {len(body):,} 字元；"
+                            f"繁中字數 {cjk:,}；標題={title}"
+                        )
                     if _is_major_update_title(title) and len(body) < 5000:
                         raise RuntimeError(f"大型更新正文不完整：僅 {len(body)} 字元")
-                    print(
-                        f"[REPLAY-SOURCE] 繁中論壇原文 {len(body):,} 字元；"
-                        f"繁中字數 {cjk:,}；標題={title}"
+                    summary = summarize_warframe(
+                        title, body, forum_url,
+                        source_language="en" if source_type == "official_en" else "zh-TW",
                     )
-                    summary = summarize_warframe(title, body, forum_url)
                     if not summary:
                         raise RuntimeError("Gemini 摘要失敗")
 
