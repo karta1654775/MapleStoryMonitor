@@ -134,7 +134,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          if git diff --quiet -- warframe_seen.json warframe_replay.json warframe_failures.json 2>/dev/null; then
+          if [ -z "$(git status --porcelain -- warframe_seen.json warframe_replay.json warframe_failures.json)" ] 2>/dev/null; then
             echo "沒有已讀或補發佇列變更。"
             exit 0
           fi
