@@ -33,7 +33,7 @@ def _models():
     return result
 
 
-def _request(model, prompt, max_output_tokens=8192, timeout=60, retry_delays=(0, 4)):
+def _request(model, prompt, max_output_tokens=8192, timeout=60, retry_delays=(0,)):
     """呼叫 Gemini；可由特定任務縮短逾時與重試次數，其他遊戲維持原預設。"""
     key = _api_key()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -81,11 +81,12 @@ def _summarize_with_fallback(
     max_output_tokens=8192,
     max_models=None,
     timeout=60,
-    retry_delays=(0, 4),
+    retry_delays=None,
 ):
-    """一般任務維持原 fallback；Warframe 可限制模型數與每次請求時間。"""
+    """一般模型失敗即切換；只有 Flash Lite 允許一次重試。"""
     errors = []
     models = _models()
+    # 不因 max_models 預設值截斷備援鏈；保留參數僅供明確限制的舊呼叫端。
     if max_models is not None:
         models = models[:max(1, int(max_models))]
 
@@ -98,7 +99,7 @@ def _summarize_with_fallback(
                 prompt,
                 max_output_tokens=max_output_tokens,
                 timeout=timeout,
-                retry_delays=retry_delays,
+                retry_delays=(retry_delays if retry_delays is not None else ((0, 4) if model.endswith("-lite") else (0,)),),
             )
             if finish_reason == "MAX_TOKENS":
                 # 輸出被輸出長度上限腰斬，內容不完整，不能當成正常結果使用。
