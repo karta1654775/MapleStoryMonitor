@@ -486,6 +486,31 @@ def _inventory_one_chunk(title, url, chunk, index, total, max_output_tokens=CHUN
     return index, f"【第 {index}/{total} 段盤點】\n{note}"
 
 
+def _inventory_one_chunk_with_transient_retry(
+    title, url, chunk, index, total, max_output_tokens=CHUNK_OUTPUT_TOKENS
+):
+    """只對 Gemini 暫時性 5xx 重試單一分段；不重試每日額度或其他永久錯誤。"""
+    delays = (8, 16)
+    for attempt in range(len(delays) + 1):
+        try:
+            return _inventory_one_chunk(
+                title, url, chunk, index, total,
+                max_output_tokens=max_output_tokens,
+            )
+        except Exception as error:
+            message = str(error)
+            transient_5xx = bool(re.search(r"Gemini HTTP 5(?:00|02|03|04)", message))
+            if not transient_5xx or attempt >= len(delays):
+                raise
+            wait_seconds = delays[attempt]
+            print(
+                f"第 {index}/{total} 段遇到 Gemini 暫時性 5xx；"
+                f"{wait_seconds} 秒後重試分段（第 {attempt + 2}/3 次）。",
+                flush=True,
+            )
+            time.sleep(wait_seconds)
+
+
 def summarize_warframe(title, body, url, source_language="zh-TW"):
     if not _api_key():
         print("Gemini 摘要失敗：未設定 GEMINI_API_KEY", flush=True)
@@ -518,7 +543,8 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
             with ThreadPoolExecutor(max_workers=MAX_PARALLEL_CHUNKS) as executor:
                 futures = [
                     executor.submit(
-                        _inventory_one_chunk, title, url, chunk, index, len(chunks),
+                        _inventory_one_chunk_with_transient_retry,
+                        title, url, chunk, index, len(chunks),
                         max_output_tokens=chunk_output_tokens,
                     )
                     for index, chunk in enumerate(chunks, start=1)
