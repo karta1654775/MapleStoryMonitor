@@ -87,7 +87,7 @@ jobs:
       - name: 儲存 lol_seen.json
         shell: bash
         run: |
-          if git diff --quiet -- lol_seen.json lol_failures.json; then
+          if [ -z "$(git status --porcelain -- lol_seen.json lol_failures.json)" ]; then
             echo "lol_seen.json 沒有變更，不需要 commit。"
             exit 0
           fi
