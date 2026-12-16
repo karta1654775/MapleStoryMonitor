@@ -9,7 +9,13 @@ _DAILY_QUOTA_EXHAUSTED_MODELS = set()
 
 def _is_daily_quota_exhausted(error):
     message = str(error).lower()
-    return "requests per day limit exceeded" in message or "per-day quota" in message or "per day quota" in message
+    return (
+        "requests per day limit exceeded" in message
+        or "per-day quota" in message
+        or "per day quota" in message
+        or "you exceeded your current quota" in message
+        or "resource_exhausted" in message
+    )
 
 
 DEFAULT_FALLBACK_MODELS = [
@@ -149,6 +155,14 @@ def _summarize_with_fallback(
             errors.append(f"{model}: {e}")
             if _is_daily_quota_exhausted(e):
                 _DAILY_QUOTA_EXHAUSTED_MODELS.add(model)
+                message = str(e).lower()
+                if "you exceeded your current quota" in message or "resource_exhausted" in message:
+                    # Gemini 回報整體 RESOURCE_EXHAUSTED 時，視為此 API 專案目前無可用額度，
+                    # 不再逐一呼叫其他模型浪費相同配額。
+                    _DAILY_QUOTA_EXHAUSTED_MODELS.update(models)
+                    print("Gemini API 專案目前回報 RESOURCE_EXHAUSTED；本次 Workflow 跳過剩餘所有模型。", flush=True)
+                    print(f"Gemini {model} 失敗：{e}", flush=True)
+                    break
                 print(f"Gemini {model} 已確認每日額度耗盡；本次 Workflow 後續摘要將直接跳過此模型。", flush=True)
             print(f"Gemini {model} 失敗：{e}", flush=True)
     raise RuntimeError("；".join(errors))
