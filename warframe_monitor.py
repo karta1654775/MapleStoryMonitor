@@ -658,14 +658,35 @@ def get_official_patch_listing_topics():
     response = requests.get(OFFICIAL_PATCH_NOTES_LISTING_URL, headers=HEADERS, timeout=45)
     response.raise_for_status()
     items = _parse_official_patch_listing(response.text)
-    print(f"warframe.com PC 更新日誌索引取得 {len(items)} 篇公告。")
+
+    # 不追溯補發舊版本：只處理最新主線版本，以及同一主線版本的 Hotfix。
+    main_items = [
+        item for item in items
+        if (_announcement_identity(item) or "").startswith("warframe:pc:main:")
+    ]
+    if main_items:
+        latest_main = sorted(main_items, key=_announcement_sort_key, reverse=True)[0]
+        main_version = _announcement_identity(latest_main).rsplit(":", 1)[-1]
+        main_prefix = ".".join(main_version.split(".")[:2])
+        related_hotfixes = [
+            item for item in items
+            if (_announcement_identity(item) or "").startswith(
+                f"warframe:pc:hotfix:{main_prefix}."
+            )
+        ]
+        items = sorted([latest_main] + related_hotfixes, key=_announcement_sort_key, reverse=True)
+    else:
+        # 索引暫時沒有主線公告時，只保留最新一篇 Hotfix，不倒灌舊版公告。
+        items = items[:1]
+
+    print(f"warframe.com PC 更新日誌索引取得 {len(items)} 篇當前版本公告。")
     return items
 
 
 def extract_official_patch_topic(url):
     """讀取 warframe.com 官方 PC 更新日誌正文；正文通常為英文，交由摘要器翻譯整理。"""
     parsed = urlsplit(url)
-    if parsed.netloc.lower() != "www.warframe.com" or not re.match(r"^/(?:en|zh-hant)/patch-notes/pc/", parsed.path):
+    if parsed.netloc.lower() != "www.warframe.com" or not re.match(r"^/(?:en/|zh-hant/)?patch-notes/pc/", parsed.path):
         raise RuntimeError(f"拒絕非預期的官方備援網址：{url}")
     response = requests.get(url, headers=HEADERS, timeout=45)
     response.raise_for_status()
@@ -774,10 +795,14 @@ def get_new_topics(seen):
     # 只要 RSS／搜尋已有可用的繁中候選，就不把搜尋失敗誤判成整輪來源失敗。
     if by_url:
         _FORUM_SEARCH_FAILED = False
-    # RSS 即使在分類頁及搜尋索引失敗時仍有有效公告，也必須保留並以繁中來源處理。
-    if by_url and not forum_listing_ok:
+    # 只有真正的論壇候選才能進入繁中列表流程；英文官網資料不可觸發論壇 backlog 篩選。
+    forum_candidates = [
+        item for item in by_url.values()
+        if urlsplit(item.get("url", "")).netloc.lower() == "forums.warframe.com"
+    ]
+    if forum_candidates and not forum_listing_ok:
         forum_listing_ok = True
-        forum_listing_items = list(by_url.values())
+        forum_listing_items = forum_candidates
 
     if not rss_ok and not listing_ok:
         raise RuntimeError("繁中論壇來源與 warframe.com 官方 PC 更新日誌均無法讀取；本輪視為來源失敗，不得判定為沒有新公告。")
