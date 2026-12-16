@@ -617,6 +617,8 @@ def run_once(force_initialize=False):
                 if is_seen(item, seen):
                     print(f"[SEEN] bid={item.get('bid')} {item.get('title', '')}")
                     continue
+                if is_deferred(url, FAILURE_FILE):
+                    continue
 
                 if not is_supported_url(url):
                     skipped_unsupported += 1
