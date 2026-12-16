@@ -257,6 +257,115 @@ def _read_forum_page_via_public_proxy(url):
     raise RuntimeError("公開代理均未取得可驗證正文；" + " | ".join(errors))
 
 
+
+def _search_forum_topics():
+    """透過公開搜尋索引尋找繁中 PC 更新日誌；搜尋結果只用來發現網址，不當作公告正文。"""
+    queries = [
+        'site:forums.warframe.com/topic/ "更新日誌（PC）" Warframe',
+        'site:forums.warframe.com/topic/ "熱修" "世外桃源" Warframe',
+    ]
+    found = {}
+    errors = []
+
+    for query in queries:
+        try:
+            response = requests.get(
+                "https://www.bing.com/search",
+                params={"format": "rss", "q": query},
+                headers=HEADERS,
+                timeout=35,
+            )
+            response.raise_for_status()
+            feed = feedparser.parse(response.content)
+            for entry in feed.entries:
+                raw_url = str(entry.get("link", "")).strip()
+                title = str(entry.get("title", "")).strip()
+                url = normalize_url(raw_url)
+                parsed = urlsplit(url)
+                if (
+                    parsed.netloc.lower() != "forums.warframe.com"
+                    or not re.search(r"/topic/\d+-", parsed.path)
+                    or not title
+                ):
+                    continue
+                if not re.search(r"(更新|熱修|update|hotfix)", title, re.IGNORECASE):
+                    continue
+                found.setdefault(url, {
+                    "title": title,
+                    "url": url,
+                    "content": "",
+                    "source_type": "forum_search",
+                })
+        except Exception as error:
+            errors.append(f"Bing RSS: {error}")
+
+    if not found:
+        for query in queries:
+            try:
+                response = requests.get(
+                    "https://html.duckduckgo.com/html/",
+                    params={"q": query},
+                    headers=HEADERS,
+                    timeout=35,
+                )
+                response.raise_for_status()
+                soup = BeautifulSoup(response.text, "html.parser")
+                for anchor in soup.select("a.result__a[href]"):
+                    raw_url = anchor.get("href", "").strip()
+                    title = anchor.get_text(" ", strip=True)
+                    if "uddg=" in raw_url:
+                        from urllib.parse import parse_qs
+                        raw_url = parse_qs(urlsplit(raw_url).query).get("uddg", [raw_url])[0]
+                    url = normalize_url(raw_url)
+                    parsed = urlsplit(url)
+                    if (
+                        parsed.netloc.lower() == "forums.warframe.com"
+                        and re.search(r"/topic/\d+-", parsed.path)
+                        and title
+                        and re.search(r"(更新|熱修|update|hotfix)", title, re.IGNORECASE)
+                    ):
+                        found.setdefault(url, {
+                            "title": title,
+                            "url": url,
+                            "content": "",
+                            "source_type": "forum_search",
+                        })
+            except Exception as error:
+                errors.append(f"DuckDuckGo HTML: {error}")
+
+    items = list(found.values())
+    if items:
+        items.sort(
+            key=lambda item: int(re.search(r"/topic/(\d+)-", urlsplit(item["url"]).path).group(1)),
+            reverse=True,
+        )
+        print(f"[SEARCH-FALLBACK] 搜尋索引找到 {len(items)} 個官方繁中論壇候選主題；只使用網址，正文仍須重新抓取驗證。")
+        return items[:10]
+
+    raise RuntimeError("公開搜尋索引沒有找到可驗證的官方繁中 PC 更新日誌網址；" + " | ".join(errors))
+
+
+def _read_forum_page_via_google_translate(url):
+    """透過 Google Translate 同語系代理讀取官方繁中論壇原頁；只接受完整且通過正文驗證的內容。"""
+    parsed = urlsplit(normalize_url(url))
+    if parsed.netloc.lower() != "forums.warframe.com" or not re.search(r"/topic/\d+-", parsed.path):
+        raise RuntimeError("Google Translate 代理只允許官方論壇 topic 網址")
+    host = parsed.netloc.replace(".", "-") + ".translate.goog"
+    proxy_url = urlunsplit((
+        "https",
+        host,
+        parsed.path,
+        "_x_tr_sl=zh-TW&_x_tr_tl=zh-TW&_x_tr_hl=zh-TW",
+        "",
+    ))
+    response = requests.get(proxy_url, headers=HEADERS, timeout=90)
+    response.raise_for_status()
+    title, body = _parse_topic_html(url, response.text)
+    cjk = _validate_traditional_forum_content(title, body)
+    print(f"  Google Translate 同語系代理取得官方繁中正文：{len(body):,} 字元，繁中字數 {cjk:,}。")
+    return title, body
+
+
 def extract_topic(url):
     """以指定繁中論壇主題頁為唯一內容來源；封鎖頁與短節錄一律拒絕。"""
     url = normalize_url(url)
@@ -277,14 +386,21 @@ def extract_topic(url):
         return _read_forum_page_via_reader(url)
     except Exception as error:
         reader_error = str(error)
-        print(f"  Reader 無法取得有效內容，嘗試論壇頁代理：{reader_error}")
+        print(f"  Reader 無法取得有效內容，嘗試 Google Translate 同語系代理：{reader_error}")
+
+    translate_error = ""
+    try:
+        return _read_forum_page_via_google_translate(url)
+    except Exception as error:
+        translate_error = str(error)
+        print(f"  Google Translate 代理無法取得有效正文，嘗試一般論壇代理：{translate_error}")
 
     try:
         return _read_forum_page_via_public_proxy(url)
     except Exception as error:
         raise RuntimeError(
             f"繁中論壇頁無法取得可驗證正文。直接讀取：{direct_error}；"
-            f"Reader：{reader_error}；論壇原文代理：{error}"
+            f"Reader：{reader_error}；Google Translate：{translate_error}；論壇原文代理：{error}"
         )
 
 
@@ -523,10 +639,21 @@ def get_new_topics(seen):
 
     if not listing_ok:
         try:
+            search_items = _search_forum_topics()
+            by_url = {item["url"]: item for item in search_items}
+            rss_order = [item["url"] for item in search_items]
+            forum_listing_items = search_items
+            print("[SOURCE-FALLBACK] 使用搜尋索引尋找繁中論壇公告；不使用搜尋片段作正文。")
+            listing_ok = True
+            forum_listing_ok = True
+        except Exception as search_error:
+            print(f"搜尋索引無法找到繁中論壇公告：{search_error}")
+
+    if not listing_ok:
+        try:
             official_items = get_official_patch_listing_topics()
-            # 分類頁失效時，整批切換到官方站最新一篇熱修；不混用無法讀取正文的論壇 RSS 項目。
             by_url = {item["url"]: item for item in official_items}
-            print("[SOURCE-FALLBACK] 繁中論壇分類頁不可用，改用 warframe.com 官方 PC 最新公告。")
+            print("[SOURCE-FALLBACK] 繁中論壇分類頁與搜尋索引不可用，改用 warframe.com 官方 PC 最新公告。")
             listing_ok = True
         except Exception as official_error:
             print(f"warframe.com 官方 PC 更新日誌備援失敗：{official_error}")
