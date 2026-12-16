@@ -2,6 +2,12 @@ name: MapleStory 公告監控
 run-name: MapleStory 公告監控 [mode=${{ inputs.mode || 'normal' }}]
 
 on:
+  push:
+    paths:
+      - "monitor.py"
+      - "ai_summary.py"
+      - "retry_state.py"
+      - ".github/workflows/monitor.yml"
   workflow_dispatch:
     inputs:
       mode:
@@ -51,7 +57,7 @@ jobs:
       SHOP_KEYWORDS: 商城
       MAINT_KEYWORDS: 維護,更新
 
-      RUN_MODE: ${{ inputs.mode || 'normal' }}
+      RUN_MODE: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy-scan]') && 'normal' || inputs.mode || 'normal' }}
 
     steps:
       - name: 取得程式碼
