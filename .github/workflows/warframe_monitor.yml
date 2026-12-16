@@ -159,6 +159,7 @@ jobs:
           # - seen：合併雙方紀錄，避免遺失已成功發送的公告。
           # - replay：以遠端佇列為準，避免舊 run 將已清除的 force replay 加回去。
           # - failures：合併雙方紀錄；遠端同 key 優先。
+          # 此流程只在 Warframe 狀態檔發生競爭更新時介入，不觸碰其他遊戲資料。
           resolve_state_conflicts() {
             python - <<'PY'
           import json
