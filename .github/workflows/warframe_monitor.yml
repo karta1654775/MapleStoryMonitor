@@ -132,7 +132,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          if git diff --quiet -- warframe_seen.json warframe_replay.json 2>/dev/null; then
+          if git diff --quiet -- warframe_seen.json warframe_replay.json warframe_failures.json 2>/dev/null; then
             echo "沒有已讀或補發佇列變更。"
             exit 0
           fi
@@ -140,6 +140,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add warframe_seen.json
+          if [ -f warframe_failures.json ]; then git add warframe_failures.json; fi
           if [ -f warframe_replay.json ]; then
             git add warframe_replay.json
           else
