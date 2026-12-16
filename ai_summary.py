@@ -171,13 +171,16 @@ def _summarize_with_fallback(
                 _DAILY_QUOTA_EXHAUSTED_MODELS.add(model)
                 message = str(e).lower()
                 if "you exceeded your current quota" in message or "resource_exhausted" in message:
-                    # Gemini 回報整體 RESOURCE_EXHAUSTED 時，視為此 API 專案目前無可用額度，
-                    # 不再逐一呼叫其他模型浪費相同配額。
-                    _DAILY_QUOTA_EXHAUSTED_MODELS.update(models)
-                    print("Gemini API 專案目前回報 RESOURCE_EXHAUSTED；本次 Workflow 跳過剩餘所有模型。", flush=True)
-                    print(f"Gemini {model} 失敗：{e}", flush=True)
-                    break
-                print(f"Gemini {model} 已確認每日額度耗盡；本次 Workflow 後續摘要將直接跳過此模型。", flush=True)
+                    # RESOURCE_EXHAUSTED 的通用訊息未必代表整個專案無額度；
+                    # 若回應沒有明確的專案層級配額證據，只跳過目前模型並繼續 fallback，
+                    # 避免第一個模型的限制錯誤阻止仍有額度的 Flash Lite 被嘗試。
+                    print(
+                        f"Gemini {model} 回報 RESOURCE_EXHAUSTED；目前錯誤未提供可確認的專案層級配額欄位，"
+                        "僅暫時跳過此模型，繼續嘗試下一個備援模型。",
+                        flush=True,
+                    )
+                else:
+                    print(f"Gemini {model} 已確認每日額度耗盡；本次 Workflow 後續摘要將直接跳過此模型。", flush=True)
             print(f"Gemini {model} 失敗：{e}", flush=True)
     raise RuntimeError("；".join(errors))
 
