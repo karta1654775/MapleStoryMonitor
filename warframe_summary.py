@@ -502,7 +502,9 @@ def _inventory_one_chunk_with_transient_retry(
     title, url, chunk, index, total, max_output_tokens=CHUNK_OUTPUT_TOKENS
 ):
     """只對 Gemini 暫時性 5xx 重試單一分段；不重試每日額度或其他永久錯誤。"""
-    delays = (8, 16)
+    # Lite 偶發 503 可能持續數十秒；保留每日額度／永久錯誤的立即停止，
+    # 但對暫時性 5xx 採漸進退避，避免單一分段失敗使整篇大型公告作廢。
+    delays = (8, 16, 32, 60)
     for attempt in range(len(delays) + 1):
         try:
             return _inventory_one_chunk(
@@ -517,7 +519,7 @@ def _inventory_one_chunk_with_transient_retry(
             wait_seconds = delays[attempt]
             print(
                 f"第 {index}/{total} 段遇到 Gemini 暫時性 5xx；"
-                f"{wait_seconds} 秒後重試分段（第 {attempt + 2}/3 次）。",
+                f"{wait_seconds} 秒後重試分段（第 {attempt + 2}/{len(delays) + 1} 次）。",
                 flush=True,
             )
             time.sleep(wait_seconds)
