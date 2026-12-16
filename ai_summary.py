@@ -18,13 +18,14 @@ _DAILY_QUOTA_EXHAUSTED_MODELS = set()
 
 
 def _is_daily_quota_exhausted(error):
+    """只在錯誤明確指出每日請求配額時，才把模型標記為每日額度耗盡。"""
     message = str(error).lower()
     return (
         "requests per day limit exceeded" in message
         or "per-day quota" in message
         or "per day quota" in message
-        or "you exceeded your current quota" in message
-        or "resource_exhausted" in message
+        or "generaterequestsperdayperprojectpermodel" in message
+        or "generatecontentinputtokenspermodelperday" in message
     )
 
 
@@ -169,18 +170,25 @@ def _summarize_with_fallback(
             errors.append(f"{model}: {e}")
             if _is_daily_quota_exhausted(e):
                 _DAILY_QUOTA_EXHAUSTED_MODELS.add(model)
-                message = str(e).lower()
-                if "you exceeded your current quota" in message or "resource_exhausted" in message:
-                    # RESOURCE_EXHAUSTED 的通用訊息未必代表整個專案無額度；
-                    # 若回應沒有明確的專案層級配額證據，只跳過目前模型並繼續 fallback，
-                    # 避免第一個模型的限制錯誤阻止仍有額度的 Flash Lite 被嘗試。
-                    print(
-                        f"Gemini {model} 回報 RESOURCE_EXHAUSTED；目前錯誤未提供可確認的專案層級配額欄位，"
-                        "僅暫時跳過此模型，繼續嘗試下一個備援模型。",
-                        flush=True,
-                    )
-                else:
-                    print(f"Gemini {model} 已確認每日額度耗盡；本次 Workflow 後續摘要將直接跳過此模型。", flush=True)
+                print(
+                    f"Gemini {model} 回報明確的每日配額限制；本次 Workflow 後續摘要將跳過此模型。",
+                    flush=True,
+                )
+            elif (
+                tools
+                and any("google_search" in tool for tool in tools)
+                and "gemini http 429" in str(e).lower()
+            ):
+                # Google Search Grounding 的配額／方案限制是工具層級，不是模型文字生成 RPD。
+                # 同一請求工具對所有模型相同，繼續切換模型只會重複消耗無效請求。
+                print(
+                    "Gemini Google Search Grounding 回報 HTTP 429；這不是模型每日文字生成額度的證據。"
+                    "停止本次搜尋工具備援，避免對其他模型重複發送相同的受限工具請求。"
+                    "請檢查 AI Studio 的 Search grounding quota 與專案 Billing Tier。",
+                    flush=True,
+                )
+                print(f"Gemini {model} 失敗：{e}", flush=True)
+                break
             print(f"Gemini {model} 失敗：{e}", flush=True)
     raise RuntimeError("；".join(errors))
 
