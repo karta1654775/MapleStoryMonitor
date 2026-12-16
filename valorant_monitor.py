@@ -229,6 +229,7 @@ def run_once():
                 processed += 1
                 save_seen(seen)
         except Exception as e:
+            record_failure(item["url"], FAILURE_FILE, e)
             print(f"  處理失敗：{item['url']}\n  原因：{e}")
 
     print(f"本輪成功發送 {processed} 篇；seen 共 {len(seen)} 筆。")
