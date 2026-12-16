@@ -1,6 +1,16 @@
+import json
 import os
 import requests
 import time
+
+
+def _response_detail(response):
+    """保留 Gemini API 回應的完整錯誤 JSON，避免截斷配額診斷欄位。"""
+    try:
+        data = response.json()
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    except (ValueError, requests.exceptions.JSONDecodeError):
+        return response.text or "(Gemini API 未提供回應本文)"
 
 DEFAULT_MODEL = "gemini-3.6-flash"
 # 依序嘗試；主要模型忙碌/暫時不可用時自動切換。
@@ -98,11 +108,15 @@ def _request(model, prompt, max_output_tokens=8192, timeout=60, retry_delays=(0,
                             raise RuntimeError("Gemini URL Context 未回報成功擷取官方 forums.warframe.com/topic 正文；拒絕使用未驗證摘要")
                         print(f"Gemini URL Context 成功讀取 {len(successful)} 個網址：{successful}", flush=True)
                     return text, finish_reason
-                except Exception:
-                    raise RuntimeError(f"Gemini 回傳格式異常：{str(data)[:1200]}")
+                except Exception as e:
+                    # 保留完整回應內容，避免錯誤被 1200 字元截斷。
+                    detail = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+                    raise RuntimeError(
+                        f"Gemini 回傳格式異常（{type(e).__name__}: {e}）；完整 API 回應：{detail}"
+                    ) from e
 
-            detail = r.text[:1200]
-            last_error = RuntimeError(f"Gemini HTTP {r.status_code}: {detail}")
+            detail = _response_detail(r)
+            last_error = RuntimeError(f"Gemini HTTP {r.status_code}：完整 API 回應：{detail}")
             # Retryable response codes are retried only when retry_delays contains another attempt.
             if r.status_code not in (429, 500, 502, 503, 504):
                 raise last_error
