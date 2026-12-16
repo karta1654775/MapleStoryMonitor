@@ -41,14 +41,17 @@ def _models():
     return result
 
 
-def _request(model, prompt, max_output_tokens=8192, timeout=60, retry_delays=(0,)):
-    """呼叫 Gemini；可由特定任務縮短逾時與重試次數，其他遊戲維持原預設。"""
+def _request(model, prompt, max_output_tokens=8192, timeout=60, retry_delays=(0,), tools=None):
+    """呼叫 Gemini；可選擇性啟用 URL Context／Google Search，其他遊戲維持原預設。"""
     key = _api_key()
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    api_version = "v1beta1" if tools else "v1beta"
+    url = f"https://generativelanguage.googleapis.com/{api_version}/models/{model}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.1, "maxOutputTokens": max_output_tokens},
     }
+    if tools:
+        payload["tools"] = tools
 
     delays = tuple(retry_delays) or (0,)
     last_error = None
@@ -67,8 +70,24 @@ def _request(model, prompt, max_output_tokens=8192, timeout=60, retry_delays=(0,
                 data = r.json()
                 try:
                     candidate = data["candidates"][0]
-                    text = candidate["content"]["parts"][0]["text"].strip()
+                    text = "\n".join(
+                        str(part.get("text", "")).strip()
+                        for part in candidate["content"]["parts"]
+                        if part.get("text")
+                    ).strip()
                     finish_reason = candidate.get("finishReason", "")
+                    if tools and any("url_context" in tool for tool in tools):
+                        metadata = candidate.get("urlContextMetadata") or candidate.get("url_context_metadata") or {}
+                        entries = metadata.get("urlMetadata") or metadata.get("url_metadata") or []
+                        successful = []
+                        for entry in entries:
+                            retrieved = entry.get("retrievedUrl") or entry.get("retrieved_url") or ""
+                            status = str(entry.get("urlRetrievalStatus") or entry.get("url_retrieval_status") or "").upper()
+                            if "URL_RETRIEVAL_STATUS_SUCCESS" in status or status == "SUCCESS":
+                                successful.append(retrieved)
+                        if not successful:
+                            raise RuntimeError("Gemini URL Context 未回報成功擷取任何網頁；拒絕使用未驗證摘要")
+                        print(f"Gemini URL Context 成功讀取 {len(successful)} 個網址：{successful}", flush=True)
                     return text, finish_reason
                 except Exception:
                     raise RuntimeError(f"Gemini 回傳格式異常：{str(data)[:1200]}")
@@ -90,6 +109,7 @@ def _summarize_with_fallback(
     max_models=None,
     timeout=60,
     retry_delays=None,
+    tools=None,
 ):
     """一般模型失敗即切換；只有 Flash Lite 允許一次重試。"""
     errors = []
@@ -112,6 +132,7 @@ def _summarize_with_fallback(
                 max_output_tokens=max_output_tokens,
                 timeout=timeout,
                 retry_delays=(retry_delays if retry_delays is not None else ((0, 4) if model.endswith("-lite") else (0,))),
+                tools=tools,
             )
             if finish_reason == "MAX_TOKENS":
                 # 輸出被輸出長度上限腰斬，內容不完整，不能當成正常結果使用。
