@@ -259,14 +259,40 @@ def _read_forum_page_via_public_proxy(url):
 
 
 def _search_forum_topics():
-    """透過公開搜尋索引尋找繁中 PC 更新日誌；搜尋結果只用來發現網址，不當作公告正文。"""
+    """透過多個公開搜尋索引尋找繁中 PC 更新日誌；搜尋結果只用來發現網址，不當作公告正文。"""
     queries = [
         'site:forums.warframe.com/topic/ "更新日誌（PC）" Warframe',
-        'site:forums.warframe.com/topic/ "熱修" "世外桃源" Warframe',
+        'site:forums.warframe.com/topic/ "熱修" Warframe PC',
+        'site:forums.warframe.com/topic/ "更新" "PC" Warframe',
     ]
     found = {}
     errors = []
 
+    def add_result(raw_url, title):
+        raw_url = (raw_url or "").strip()
+        title = (title or "").strip()
+        if raw_url.startswith("//"):
+            raw_url = "https:" + raw_url
+        if raw_url.startswith("/url?"):
+            from urllib.parse import parse_qs
+            raw_url = parse_qs(urlsplit(raw_url).query).get("q", [""])[0]
+        url = normalize_url(raw_url)
+        parsed = urlsplit(url)
+        if (
+            parsed.netloc.lower() != "forums.warframe.com"
+            or not re.search(r"/topic/\d+-", parsed.path)
+            or not title
+            or not re.search(r"(更新|熱修|update|hotfix)", title, re.IGNORECASE)
+        ):
+            return
+        found.setdefault(url, {
+            "title": title,
+            "url": url,
+            "content": "",
+            "source_type": "forum_search",
+        })
+
+    # Bing RSS
     for query in queries:
         try:
             response = requests.get(
@@ -278,27 +304,38 @@ def _search_forum_topics():
             response.raise_for_status()
             feed = feedparser.parse(response.content)
             for entry in feed.entries:
-                raw_url = str(entry.get("link", "")).strip()
-                title = str(entry.get("title", "")).strip()
-                url = normalize_url(raw_url)
-                parsed = urlsplit(url)
-                if (
-                    parsed.netloc.lower() != "forums.warframe.com"
-                    or not re.search(r"/topic/\d+-", parsed.path)
-                    or not title
-                ):
-                    continue
-                if not re.search(r"(更新|熱修|update|hotfix)", title, re.IGNORECASE):
-                    continue
-                found.setdefault(url, {
-                    "title": title,
-                    "url": url,
-                    "content": "",
-                    "source_type": "forum_search",
-                })
+                add_result(entry.get("link", ""), entry.get("title", ""))
         except Exception as error:
             errors.append(f"Bing RSS: {error}")
 
+    # Google Search HTML: parse only direct official forum topic links.
+    if not found:
+        for query in queries:
+            try:
+                response = requests.get(
+                    "https://www.google.com/search",
+                    params={"q": query, "num": "20", "hl": "zh-TW"},
+                    headers=HEADERS,
+                    timeout=35,
+                )
+                response.raise_for_status()
+                soup = BeautifulSoup(response.text, "html.parser")
+                for anchor in soup.select("a[href]"):
+                    href = anchor.get("href", "").strip()
+                    if "forums.warframe.com/topic/" in href:
+                        title = anchor.get_text(" ", strip=True)
+                        add_result(href, title)
+                # Some Google layouts expose links in escaped HTML attributes.
+                if not found:
+                    for match in re.findall(
+                        r'https?://forums\.warframe\.com/topic/\d+-[A-Za-z0-9%._~!$&\'()*+,;=:@/-]+',
+                        response.text,
+                    ):
+                        add_result(match, "Warframe 官方繁中更新／熱修公告")
+            except Exception as error:
+                errors.append(f"Google Search: {error}")
+
+    # DuckDuckGo HTML
     if not found:
         for query in queries:
             try:
@@ -316,20 +353,7 @@ def _search_forum_topics():
                     if "uddg=" in raw_url:
                         from urllib.parse import parse_qs
                         raw_url = parse_qs(urlsplit(raw_url).query).get("uddg", [raw_url])[0]
-                    url = normalize_url(raw_url)
-                    parsed = urlsplit(url)
-                    if (
-                        parsed.netloc.lower() == "forums.warframe.com"
-                        and re.search(r"/topic/\d+-", parsed.path)
-                        and title
-                        and re.search(r"(更新|熱修|update|hotfix)", title, re.IGNORECASE)
-                    ):
-                        found.setdefault(url, {
-                            "title": title,
-                            "url": url,
-                            "content": "",
-                            "source_type": "forum_search",
-                        })
+                    add_result(raw_url, title)
             except Exception as error:
                 errors.append(f"DuckDuckGo HTML: {error}")
 
