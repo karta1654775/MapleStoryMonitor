@@ -93,7 +93,7 @@ jobs:
             exit 0
           fi
 
-          if git diff --quiet -- valorant_seen.json valorant_failures.json; then
+          if [ -z "$(git status --porcelain -- valorant_seen.json valorant_failures.json)" ]; then
             echo "valorant_seen.json 沒有變更，不需要 commit。"
             exit 0
           fi
