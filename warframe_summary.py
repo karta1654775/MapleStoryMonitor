@@ -486,6 +486,7 @@ def _inventory_one_chunk(title, url, chunk, index, total, max_output_tokens=CHUN
     return index, f"【第 {index}/{total} 段盤點】\n{note}"
 
 
+# 僅供 Warframe 長篇英文官網備援的分段摘要使用；不影響其他遊戲或一般摘要流程。
 def _inventory_one_chunk_with_transient_retry(
     title, url, chunk, index, total, max_output_tokens=CHUNK_OUTPUT_TOKENS
 ):
