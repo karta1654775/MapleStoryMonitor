@@ -34,6 +34,7 @@ on:
         type: string
 
   # 新增 warframe_replay.json 時自動執行一次補發；Seen/一般程式更新不會觸發。
+# [deploy-scan] 僅部署標記提交會以 normal 模式執行一次最新公告掃描。
   push:
     paths:
       - "warframe_replay.json"
