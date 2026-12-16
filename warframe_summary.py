@@ -24,7 +24,7 @@ def _is_major_update_title(title):
 
 
 # 文章分段大小；大型改版每段獨立讀取，再彙整。
-CHUNK_SIZE_CHARS = 42000
+CHUNK_SIZE_CHARS = 52000
 MULTI_PASS_THRESHOLD = 65000
 CHUNK_OUTPUT_TOKENS = 6000
 FINAL_OUTPUT_TOKENS = 8192
@@ -457,14 +457,13 @@ def _repair_prompt(title, source_text, url, previous):
 """
 
 
-def _summarize_warframe_fast(prompt, max_output_tokens, max_models=2):
-    """Warframe 專用快速呼叫：最多主模型+一個備援，不做單模型二次等待。"""
+def _summarize_warframe_fast(prompt, max_output_tokens, max_models=None):
+    """Warframe 專用呼叫：完整走完備援鏈；一般模型失敗即切換，Lite 才重試。"""
     return _summarize_with_fallback(
         prompt,
         max_output_tokens=max_output_tokens,
         max_models=max_models,
         timeout=GEMINI_REQUEST_TIMEOUT,
-        retry_delays=(0,),
     )
 
 
@@ -473,7 +472,7 @@ def _inventory_one_chunk(title, url, chunk, index, total, max_output_tokens=CHUN
     print(f"盤點第 {index}/{total} 段（{len(chunk):,} 字元）開始...", flush=True)
     prompt = build_chunk_inventory_prompt(title, url, chunk, index, total)
     note, model_used = _summarize_warframe_fast(
-        prompt, max_output_tokens=max_output_tokens, max_models=2
+        prompt, max_output_tokens=max_output_tokens
     )
     if not note or len(note.strip()) < 60:
         raise RuntimeError(f"第 {index} 段盤點內容不足")
@@ -503,8 +502,8 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
         english_fallback_multipass = source_language == "en" and len(body) > 8000
         use_multipass = len(body) > MULTI_PASS_THRESHOLD or english_fallback_multipass
         if use_multipass:
-            chunk_limit = 6000 if english_fallback_multipass else CHUNK_SIZE_CHARS
-            chunk_output_tokens = 2200 if english_fallback_multipass else CHUNK_OUTPUT_TOKENS
+            chunk_limit = 12000 if english_fallback_multipass else CHUNK_SIZE_CHARS
+            chunk_output_tokens = 3600 if english_fallback_multipass else CHUNK_OUTPUT_TOKENS
             chunks = split_source_into_chunks(body, limit=chunk_limit)
             print(
                 f"{'英文備援公告' if english_fallback_multipass else '大型更新'}啟用分段盤點：共 {len(chunks)} 段，"
@@ -537,7 +536,7 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
             final_prompt = _build_final_from_inventory(title, source_for_final, url)
             print("所有分段盤點完成，開始整合最終懶人包...", flush=True)
             result, model_used = _summarize_warframe_fast(
-                final_prompt, max_output_tokens=FINAL_OUTPUT_TOKENS, max_models=2
+                final_prompt, max_output_tokens=FINAL_OUTPUT_TOKENS
             )
             print(f"Warframe 大型改版整合摘要模型：{model_used}", flush=True)
         else:
@@ -564,7 +563,6 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
         repaired, repair_model = _summarize_warframe_fast(
             repair,
             max_output_tokens=FINAL_OUTPUT_TOKENS if len(body) > MULTI_PASS_THRESHOLD else SINGLE_OUTPUT_TOKENS,
-            max_models=1,
         )
         print(f"Warframe 重整摘要模型：{repair_model}", flush=True)
 
