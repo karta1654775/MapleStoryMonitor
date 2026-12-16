@@ -13,6 +13,7 @@ load_dotenv()
 from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 from ai_summary import summarize, test_gemini
 from discord_sender import send_discord, test_webhooks
+from retry_state import is_deferred, record_failure, clear_failure
 
 MAPLE_URL = os.getenv("MAPLE_URL", "https://maplestory.beanfun.com/Main")
 POLL_SECONDS = int(os.getenv("POLL_SECONDS", "600"))
@@ -30,6 +31,7 @@ SHOP_KEYWORDS = env_keywords("SHOP_KEYWORDS", "商城")
 MAINT_KEYWORDS = env_keywords("MAINT_KEYWORDS", "維護,更新")
 
 SEEN_FILE = "seen.json"
+FAILURE_FILE = "maple_failures.json"
 DEBUG_FILE = "network_debug.log"
 BASE_URL = "https://maplestory.beanfun.com"
 
@@ -523,6 +525,9 @@ def run_simulate(categories=None):
             latest = {}
             for item in items:
                 url = item.get("url", "")
+                if is_deferred(url, FAILURE_FILE):
+                    continue
+
                 if not is_supported_url(url):
                     continue
                 category = classify(item.get("title", ""), item.get("categoryId"))
@@ -638,6 +643,7 @@ def run_once(force_initialize=False):
                         category = None
 
                 if not category:
+                    clear_failure(url, FAILURE_FILE)
                     mark_seen(item, seen)
                     processed_count += 1
                     continue
@@ -650,16 +656,19 @@ def run_once(force_initialize=False):
                         title = api_title
 
                     if not body:
+                        record_failure(url, FAILURE_FILE, "公告正文抓取為空")
                         print("公告正文抓取為空，本篇不標記 seen。")
                         log_debug(f"EMPTY_BODY bid={item.get('bid')} url={url}")
                         continue
 
                     summary = summarize(title, body, url, category)
                     if not summary:
+                        record_failure(url, FAILURE_FILE, "Gemini 摘要失敗")
                         print("Gemini 沒有產生摘要，本篇不標記 seen。")
                         continue
 
                     if not send_discord(category, title, summary, url):
+                        record_failure(url, FAILURE_FILE, "Discord 發送失敗")
                         print("Discord 發送失敗，本篇不標記 seen。")
                         continue
 
@@ -671,6 +680,7 @@ def run_once(force_initialize=False):
                         break
 
                 except Exception as e:
+                    record_failure(url, FAILURE_FILE, e)
                     print(f"處理公告失敗：{url}\n原因：{e}")
                     log_debug("PROCESS_ERROR " + repr(e))
 
