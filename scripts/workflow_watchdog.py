@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 API_ROOT = "https://api.github.com"
 MAX_ATTEMPTS = 3
 MAX_RATE_LIMIT_WAIT_SECONDS = 90
-DISPATCH_COOLDOWN_MINUTES = 15
+DISPATCH_COOLDOWN_MINUTES = 30
 
 MONITORS = (
     {"name": "MapleStory", "file": "monitor.yml", "stale_minutes": 25},
@@ -197,9 +197,9 @@ def inspect_monitor(repo: str, branch: str, token: str, monitor: dict, now: date
             f"補跑門檻 {monitor['stale_minutes']} 分鐘。"
         )
 
-        # A completed failed/cancelled run is not a healthy heartbeat.
-        # Retry it instead of waiting for the full stale interval. The
-        # normal-dispatch cooldown above prevents rapid repeated dispatches.
+        # A failed run is not a healthy heartbeat, but do not immediately
+        # hammer a still-failing announcement. The 30-minute dispatch cooldown
+        # plus per-URL exponential backoff in each monitor bounds repeat work.
         failed_completion = (
             status == "completed"
             and conclusion not in (None, "success", "neutral", "skipped")
