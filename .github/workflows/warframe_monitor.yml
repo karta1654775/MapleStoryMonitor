@@ -35,10 +35,9 @@ on:
 
   # 新增 warframe_replay.json 時自動執行一次補發；Seen/一般程式更新不會觸發。
 # [deploy-scan] 部署標記提交執行一次 normal 最新公告掃描；其他 push 僅處理 replay queue。
-# Search fallback is deployed with this scan: search index discovers forum URLs; only validated official forum body is summarized.
-# Gemini quota fallback: ambiguous RESOURCE_EXHAUSTED skips only that model and continues the chain.
-# Search fallback v2: Google SERP is included after Bing RSS and before DuckDuckGo.
-# Final fallback: Gemini Google Search + URL Context reads and summarizes the latest validated official Traditional Chinese topic.
+# Search fallback: Bing RSS, Google SERP and DuckDuckGo may discover official forum URLs;
+# candidates are never used as announcement content and every topic body must pass source validation.
+# Gemini Google Search Grounding is intentionally not used (Free Tier returns HTTP 429).
   push:
     paths:
       - "warframe_replay.json"
