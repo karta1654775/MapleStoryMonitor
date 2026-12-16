@@ -1,3 +1,10 @@
 {
-  "items": []
+  "items": [
+    {
+      "url": "https://www.warframe.com/patch-notes/pc/45-0-0/",
+      "title": "Warframe: Update 45: Tau",
+      "source_type": "official_en",
+      "force": true
+    }
+  ]
 }
