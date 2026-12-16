@@ -45,6 +45,7 @@ on:
       - "warframe_monitor.py"
       - "retry_state.py"
       - "warframe_summary.py"
+      - "ai_summary.py"
       - "discord_sender.py"
       - ".github/workflows/warframe_monitor.yml"
 
