@@ -42,7 +42,7 @@ def main():
     url_status = run_test(
         "URL_CONTEXT_ONLY",
         "Use URL Context to read this official Warframe forum topic. Reply with its exact title: "
-        "https://forums.warframe.com/topic/1538532-%E3%80%8A%E4%B8%96%E5%A4%96%E6%A1%90%E3%80%8B%E2%94%80%E2%94%80%E7%86%B1%E4%BF%AE-4503/",
+        "https://forums.warframe.com/topic/1538532-%E3%80%8A%E4%B8%96%E5%A4%96%E6%A1%83%E3%80%8B%E2%94%80%E2%94%80%E7%86%B1%E4%BF%AE-4503/",
         tools=[{"url_context": {}}],
     )
     print(f"[GEMINI-DIAG] RESULT text_only={text_status}; url_context_only={url_status}", flush=True)
