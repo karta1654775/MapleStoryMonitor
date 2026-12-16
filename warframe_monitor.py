@@ -19,6 +19,7 @@ from warframe_summary import (
     _has_untranslated_english_prose,
 )
 from discord_sender import send_discord, test_discord_webhook
+from retry_state import is_deferred, record_failure, clear_failure
 
 
 BASE_URL = "https://forums.warframe.com"
@@ -34,6 +35,7 @@ RSS_URL = os.getenv("WARFRAME_RSS_URL", "").strip() or (
     "https://forums.warframe.com/forum/1563-%E6%9B%B4%E6%96%B0%E6%97%A5%E8%AA%8C%EF%BC%88pc%EF%BC%89/.xml"
 )
 SEEN_FILE = "warframe_seen.json"
+FAILURE_FILE = "warframe_failures.json"
 DEFAULT_REPLAY_FILE = "warframe_replay.json"
 MAX_NEW_PER_RUN = int(os.getenv("WARFRAME_MAX_NEW_PER_RUN", "10"))
 MAX_FORUM_BACKLOG_TO_SEND = 2
@@ -635,13 +637,19 @@ def run_once():
         if success >= MAX_NEW_PER_RUN:
             print(f"達到單輪上限 {MAX_NEW_PER_RUN} 篇，本輪結束。")
             break
+        topic_url = normalize_url(item.get("url", ""))
+        if is_deferred(topic_url, FAILURE_FILE):
+            continue
         try:
             if _process_topic(item, seen, update_seen=True):
                 success += 1
+                clear_failure(topic_url, FAILURE_FILE)
             else:
                 failed += 1
+                record_failure(topic_url, FAILURE_FILE, "摘要或 Discord 發送未成功")
         except Exception as error:
             failed += 1
+            record_failure(topic_url, FAILURE_FILE, error)
             print(f"  處理失敗：{item.get('url')} / {error}")
 
     print(f"本輪成功發送 {success} 篇、失敗 {failed} 篇；seen 共 {len(seen)} 筆。")
