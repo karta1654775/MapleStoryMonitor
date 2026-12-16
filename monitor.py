@@ -672,6 +672,7 @@ def run_once(force_initialize=False):
                         print("Discord 發送失敗，本篇不標記 seen。")
                         continue
 
+                    clear_failure(url, FAILURE_FILE)
                     mark_seen(item, seen)
                     processed_count += 1
                     new_count += 1
