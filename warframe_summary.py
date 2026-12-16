@@ -34,6 +34,7 @@ MAX_PARALLEL_CHUNKS = 1
 GEMINI_REQUEST_TIMEOUT = 45
 
 # [deploy-scan] 重跑 45.0.0 驗證較長 5xx 退避；只作用於 Warframe 分段摘要。
+# [deploy-scan] 再驗證大型主線改動區塊的第一層條列完整性。
 # Warframe 單次大型公告的分段摘要會重複呼叫同一組模型。
 # 記住本次 Workflow 已成功的模型，後續分段直接從該模型開始，避免反覆掃描已耗盡額度的前序模型。
 _WARFRAME_PREFERRED_MODEL = None
