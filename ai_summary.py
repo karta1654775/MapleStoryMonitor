@@ -83,10 +83,13 @@ def _request(model, prompt, max_output_tokens=8192, timeout=60, retry_delays=(0,
                         for entry in entries:
                             retrieved = entry.get("retrievedUrl") or entry.get("retrieved_url") or ""
                             status = str(entry.get("urlRetrievalStatus") or entry.get("url_retrieval_status") or "").upper()
-                            if "URL_RETRIEVAL_STATUS_SUCCESS" in status or status == "SUCCESS":
+                            if (
+                                ("URL_RETRIEVAL_STATUS_SUCCESS" in status or status == "SUCCESS")
+                                and "forums.warframe.com/topic/" in retrieved
+                            ):
                                 successful.append(retrieved)
                         if not successful:
-                            raise RuntimeError("Gemini URL Context 未回報成功擷取任何網頁；拒絕使用未驗證摘要")
+                            raise RuntimeError("Gemini URL Context 未回報成功擷取官方 forums.warframe.com/topic 正文；拒絕使用未驗證摘要")
                         print(f"Gemini URL Context 成功讀取 {len(successful)} 個網址：{successful}", flush=True)
                     return text, finish_reason
                 except Exception:
