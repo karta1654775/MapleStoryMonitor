@@ -15,6 +15,7 @@ load_dotenv()
 import feedparser
 from warframe_summary import (
     summarize_warframe,
+    summarize_latest_warframe_via_search,
     normalize_warframe_summary_language,
     _has_untranslated_english_prose,
 )
@@ -39,6 +40,7 @@ FAILURE_FILE = "warframe_failures.json"
 DEFAULT_REPLAY_FILE = "warframe_replay.json"
 MAX_NEW_PER_RUN = int(os.getenv("WARFRAME_MAX_NEW_PER_RUN", "10"))
 MAX_FORUM_BACKLOG_TO_SEND = 2
+_FORUM_SEARCH_FAILED = False
 
 HEADERS = {
     "User-Agent": (
@@ -626,7 +628,9 @@ def extract_official_patch_topic(url):
 
 
 def get_new_topics(seen):
-    """論壇繁中來源優先；論壇 RSS 與分類頁均不可用時，暫以 warframe.com 官方 PC 索引備援。"""
+    """論壇繁中來源優先；論壇 RSS 與分類頁均不可用時，改用搜尋索引及官方 PC 索引備援。"""
+    global _FORUM_SEARCH_FAILED
+    _FORUM_SEARCH_FAILED = False
     by_url = {}
     rss_order = []
     forum_listing_items = []
@@ -692,6 +696,7 @@ def get_new_topics(seen):
             listing_ok = True
             forum_listing_ok = True
         except Exception as search_error:
+            _FORUM_SEARCH_FAILED = True
             print(f"搜尋索引無法找到繁中論壇公告：{search_error}")
 
     if not listing_ok:
@@ -795,10 +800,35 @@ def _process_topic(item, seen, update_seen=True, official_fallback_url=""):
 
 
 
+
+def _send_latest_via_gemini_search(seen):
+    """在官方論壇列表、代理及公開搜尋索引均失敗時，啟用 Gemini Google Search + URL Context。"""
+    title, raw_url, summary = summarize_latest_warframe_via_search()
+    url = normalize_url(raw_url)
+    if url in seen:
+        print(f"[GEMINI-URL-CONTEXT-SEEN] 最新繁中公告已在已讀紀錄中，避免重複發送：{url}")
+        return False
+    if not send_discord("warframe", title, summary, url):
+        record_failure(url, FAILURE_FILE, "Gemini URL Context 摘要完成，但 Discord 發送失敗")
+        raise RuntimeError("Gemini URL Context 摘要完成，但 Discord 發送失敗")
+    seen.add(url)
+    save_seen(seen)
+    clear_failure(url, FAILURE_FILE)
+    print(f"[GEMINI-URL-CONTEXT-SENT] {title}")
+    return True
+
+
+
 def run_once():
     seen = load_seen()
     new_items = get_new_topics(seen)
     if not new_items:
+        if _FORUM_SEARCH_FAILED:
+            print("[GEMINI-URL-CONTEXT-FALLBACK] 所有一般來源及搜尋索引均不可用，改由 Gemini 搜尋並讀取最新繁中公告。")
+            try:
+                return int(_send_latest_via_gemini_search(seen))
+            except Exception as error:
+                raise SystemExit(f"Gemini 搜尋／URL Context 備援失敗；本輪不標記已讀：{error}")
         print(f"[{datetime.now():%Y-%m-%d %H:%M:%S}] 沒有新的更新日誌。")
         return 0
 
@@ -825,6 +855,13 @@ def run_once():
             print(f"  處理失敗：{item.get('url')} / {error}")
 
     print(f"本輪成功發送 {success} 篇、失敗 {failed} 篇；seen 共 {len(seen)} 筆。")
+    if success == 0 and failed > 0:
+        print("[GEMINI-URL-CONTEXT-FALLBACK] 一般來源抓取／處理失敗，改由 Gemini 搜尋並讀取最新繁中公告。")
+        try:
+            if _send_latest_via_gemini_search(seen):
+                return 1
+        except Exception as error:
+            print(f"Gemini 搜尋／URL Context 備援也失敗：{error}")
     if failed:
         raise SystemExit(f"本輪有 {failed} 篇公告未能完成摘要／發送，Workflow 標記失敗以便 Watchdog 察覺。")
     return success
