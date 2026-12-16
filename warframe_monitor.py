@@ -72,7 +72,22 @@ def load_seen():
     try:
         with open(SEEN_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return {normalize_url(x) for x in data if x}
+        seen = set()
+        for value in data:
+            if not value:
+                continue
+            value = str(value)
+            if value.startswith("warframe:pc:"):
+                seen.add(value)
+            else:
+                seen.add(normalize_url(value))
+        # 相容舊版只記錄 URL 的 seen.json，載入時補算可辨識的跨語言公告 ID。
+        for value in list(seen):
+            if value.startswith(("http://", "https://")):
+                key = _announcement_identity({"url": value, "title": ""})
+                if key:
+                    seen.add(key)
+        return seen
     except Exception as e:
         print(f"讀取 {SEEN_FILE} 失敗，先使用空集合：{e}")
         return set()
@@ -81,6 +96,53 @@ def load_seen():
 def save_seen(seen):
     with open(SEEN_FILE, "w", encoding="utf-8") as f:
         json.dump(sorted(seen), f, ensure_ascii=False, indent=2)
+
+
+def _announcement_identity(item):
+    """以公告類型及版本號建立跨語言穩定 ID；無法確定時回傳 None，避免誤合併。"""
+    url = str(item.get("url", "") or "")
+    parsed = urlsplit(url)
+    if parsed.netloc.lower() not in {"forums.warframe.com", "www.warframe.com"}:
+        return None
+
+    title = str(item.get("title", "") or "")
+    slug = unquote(parsed.path.rstrip("/").rsplit("/", 1)[-1])
+    sample = f"{title} {slug}"
+    kind = None
+    if re.search(r"hotfix|熱修", sample, re.IGNORECASE):
+        kind = "hotfix"
+    elif re.search(r"\bupdate\b|更新", sample, re.IGNORECASE):
+        kind = "main"
+    if not kind:
+        return None
+
+    version_match = re.search(r"(?<!\d)(\d{2,3}\.\d+(?:\.\d+)?)(?!\d)", sample)
+    version = version_match.group(1) if version_match else ""
+    if not version:
+        compact = re.search(r"(?:hotfix|熱修)[^0-9]{0,30}(\d{4,5})", sample, re.IGNORECASE)
+        dashed = re.search(r"(?:hotfix|update|熱修|更新)[^0-9]{0,30}(\d{2})-(\d+)(?:-(\d+))?", sample, re.IGNORECASE)
+        if compact:
+            digits = compact.group(1)
+            version = f"{digits[:2]}.{digits[2]}.{digits[3:]}"
+        elif dashed:
+            version = ".".join(part for part in dashed.groups() if part is not None)
+    if not version:
+        return None
+    return f"warframe:pc:{kind}:{version}"
+
+
+def _announcement_sort_key(item):
+    key = _announcement_identity(item)
+    if not key:
+        return (-1, -1, -1)
+    parts = [int(part) for part in key.rsplit(":", 1)[-1].split(".")]
+    return tuple((parts + [0, 0, 0])[:3])
+
+
+def _is_seen_announcement(item, seen):
+    url = normalize_url(item.get("url", ""))
+    key = _announcement_identity(item)
+    return bool(url in seen or (key and key in seen))
 
 
 def clean_html(html_text):
@@ -586,12 +648,10 @@ def _parse_official_patch_listing(html):
             continue
         seen_urls.add(url)
         items.append({"title": title, "url": url, "content": "", "source_type": "official_en"})
-    hotfix_items = [item for item in items if re.search(r"hotfix|熱修", item.get("title", ""), re.IGNORECASE)]
-    # 備援時只處理索引中最新的一篇熱修，避免把舊版本當成新公告重複發送。
-    latest_items = hotfix_items[:1] if hotfix_items else items[:1]
-    if not latest_items:
+    if not items:
         raise RuntimeError("warframe.com PC 更新日誌索引沒有解析到公告連結")
-    return latest_items
+    # 不依賴 HTML DOM 順序；保留主線更新及所有可辨識的 Hotfix，依版本數值由新到舊排列。
+    return sorted(items, key=_announcement_sort_key, reverse=True)
 
 
 def get_official_patch_listing_topics():
@@ -605,7 +665,7 @@ def get_official_patch_listing_topics():
 def extract_official_patch_topic(url):
     """讀取 warframe.com 官方 PC 更新日誌正文；正文通常為英文，交由摘要器翻譯整理。"""
     parsed = urlsplit(url)
-    if parsed.netloc.lower() != "www.warframe.com" or not parsed.path.startswith("/zh-hant/patch-notes/pc/"):
+    if parsed.netloc.lower() != "www.warframe.com" or not re.match(r"^/(?:en|zh-hant)/patch-notes/pc/", parsed.path):
         raise RuntimeError(f"拒絕非預期的官方備援網址：{url}")
     response = requests.get(url, headers=HEADERS, timeout=45)
     response.raise_for_status()
@@ -688,8 +748,10 @@ def get_new_topics(seen):
     if not listing_ok:
         try:
             search_items = _search_forum_topics()
-            by_url = {item["url"]: item for item in search_items}
-            rss_order = [item["url"] for item in search_items]
+            for item in search_items:
+                by_url.setdefault(item["url"], item)
+                if item["url"] not in rss_order:
+                    rss_order.append(item["url"])
             forum_listing_items = search_items
             print("[SOURCE-FALLBACK] 使用搜尋索引尋找繁中論壇公告；不使用搜尋片段作正文。")
             listing_ok = True
@@ -701,11 +763,21 @@ def get_new_topics(seen):
     if not listing_ok:
         try:
             official_items = get_official_patch_listing_topics()
-            by_url = {item["url"]: item for item in official_items}
+            # 英文官網只在完全沒有可用繁中 RSS／搜尋候選時接手，不覆蓋任何繁中項目。
+            if not by_url:
+                by_url = {item["url"]: item for item in official_items}
             print("[SOURCE-FALLBACK] 繁中論壇分類頁與搜尋索引不可用，改用 warframe.com 官方 PC 最新公告。")
             listing_ok = True
         except Exception as official_error:
             print(f"warframe.com 官方 PC 更新日誌備援失敗：{official_error}")
+
+    # 只要 RSS／搜尋已有可用的繁中候選，就不把搜尋失敗誤判成整輪來源失敗。
+    if by_url:
+        _FORUM_SEARCH_FAILED = False
+    # RSS 即使在分類頁及搜尋索引失敗時仍有有效公告，也必須保留並以繁中來源處理。
+    if by_url and not forum_listing_ok:
+        forum_listing_ok = True
+        forum_listing_items = list(by_url.values())
 
     if not rss_ok and not listing_ok:
         raise RuntimeError("繁中論壇來源與 warframe.com 官方 PC 更新日誌均無法讀取；本輪視為來源失敗，不得判定為沒有新公告。")
@@ -718,11 +790,14 @@ def get_new_topics(seen):
             if url in by_url and url not in ordered_urls:
                 ordered_urls.append(url)
 
-        new_items = [by_url[url] for url in ordered_urls if url not in seen]
+        new_items = [by_url[url] for url in ordered_urls if not _is_seen_announcement(by_url[url], seen)]
         if len(new_items) > MAX_FORUM_BACKLOG_TO_SEND:
             skipped_items = new_items[MAX_FORUM_BACKLOG_TO_SEND:]
             for item in skipped_items:
                 seen.add(item["url"])
+                identity = _announcement_identity(item)
+                if identity:
+                    seen.add(identity)
             save_seen(seen)
             print(
                 f"[BACKLOG-SKIP] 繁中論壇恢復後共有 {len(new_items)} 篇未讀公告，"
@@ -736,7 +811,7 @@ def get_new_topics(seen):
 
     new_items = [
         item for url, item in by_url.items()
-        if normalize_url(url) not in seen
+        if not _is_seen_announcement(item, seen)
     ]
     # 英文官網備援目前只會回傳最新一篇公告；保留原本的舊到新處理順序。
     return list(reversed(new_items))
@@ -792,6 +867,9 @@ def _process_topic(item, seen, update_seen=True, official_fallback_url=""):
 
     if update_seen:
         seen.add(url)
+        identity = _announcement_identity({"title": title, "url": url})
+        if identity:
+            seen.add(identity)
         save_seen(seen)
 
     print(f"  已成功發送：{title}")
