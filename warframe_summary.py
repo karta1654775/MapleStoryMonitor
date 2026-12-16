@@ -487,6 +487,7 @@ def _inventory_one_chunk(title, url, chunk, index, total, max_output_tokens=CHUN
 
 
 # 僅供 Warframe 長篇英文官網備援的分段摘要使用；不影響其他遊戲或一般摘要流程。
+# 重新部署時由 Warframe monitor push path 觸發正常掃描；其他設定維持原樣。
 def _inventory_one_chunk_with_transient_retry(
     title, url, chunk, index, total, max_output_tokens=CHUNK_OUTPUT_TOKENS
 ):
