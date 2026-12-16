@@ -44,7 +44,7 @@ def _models():
 def _request(model, prompt, max_output_tokens=8192, timeout=60, retry_delays=(0,), tools=None):
     """呼叫 Gemini；可選擇性啟用 URL Context／Google Search，其他遊戲維持原預設。"""
     key = _api_key()
-    api_version = "v1beta1" if tools else "v1beta"
+    api_version = "v1beta"
     url = f"https://generativelanguage.googleapis.com/{api_version}/models/{model}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
