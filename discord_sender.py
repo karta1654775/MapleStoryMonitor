@@ -206,14 +206,16 @@ def _split_text_balanced(text, limit):
     # Find the minimum number of contiguous messages needed without breaking lines.
     message_count = 1
     current_length = 0
+    has_current = False
     for line in lines:
         line_length = _discord_length(line)
-        candidate_length = current_length + (1 if current_length or message_count > 1 else 0) + line_length
-        if current_length and candidate_length > limit:
+        candidate_length = current_length + (1 if has_current else 0) + line_length
+        if has_current and candidate_length > limit:
             message_count += 1
             current_length = line_length
         else:
             current_length = candidate_length
+        has_current = True
 
     # Dynamic programming chooses boundaries that minimize length imbalance.
     # Prefix sums count one newline after each line; subtract one per segment.
