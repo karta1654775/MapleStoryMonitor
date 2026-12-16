@@ -33,6 +33,10 @@ SINGLE_OUTPUT_TOKENS = 6500
 MAX_PARALLEL_CHUNKS = 1
 GEMINI_REQUEST_TIMEOUT = 45
 
+# Warframe 單次大型公告的分段摘要會重複呼叫同一組模型。
+# 記住本次 Workflow 已成功的模型，後續分段直接從該模型開始，避免反覆掃描已耗盡額度的前序模型。
+_WARFRAME_PREFERRED_MODEL = None
+
 # 官方繁中論壇已提供譯名的術語，摘要不得退回英文版名稱。
 # 長詞組先替換，避免短詞組先命中造成部分替換。
 LOCALIZED_TERM_REPLACEMENTS = [
@@ -459,14 +463,20 @@ def _repair_prompt(title, source_text, url, previous):
 
 
 def _summarize_warframe_fast(prompt, max_output_tokens, max_models=None, tools=None):
-    """Warframe 專用呼叫：完整走完備援鏈；一般模型失敗即切換，Lite 才重試。"""
-    return _summarize_with_fallback(
+    """Warframe 專用呼叫：沿用本次執行已成功的模型起點，必要時才繼續往後備援。"""
+    global _WARFRAME_PREFERRED_MODEL
+    result, model_used = _summarize_with_fallback(
         prompt,
         max_output_tokens=max_output_tokens,
         max_models=max_models,
         timeout=GEMINI_REQUEST_TIMEOUT,
         tools=tools,
+        start_from_model=_WARFRAME_PREFERRED_MODEL,
     )
+    # 只有成功取得有效摘要才更新；若目前模型失敗，fallback 仍可向後尋找可用模型。
+    if model_used:
+        _WARFRAME_PREFERRED_MODEL = model_used
+    return result, model_used
 
 
 def _inventory_one_chunk(title, url, chunk, index, total, max_output_tokens=CHUNK_OUTPUT_TOKENS):
