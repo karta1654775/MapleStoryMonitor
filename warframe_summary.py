@@ -356,13 +356,13 @@ def _validate_warframe_summary(summary, title="", source_length=0):
     # 大型 Mainline 不能只靠四個標題及少量條列就被判定完整。
     if title and _is_major_update_title(title) and source_length >= MULTI_PASS_THRESHOLD:
         required_bullets = {
-            "📌 重點摘要": 7,
-            "⚖️ 改動與調整": 8,
-            "🐛 修正的問題": 6,
+            "📌 重點摘要": 8,
+            "⚖️ 改動與調整": 12,
+            "🐛 修正的問題": 8,
             "🔗 更多資訊": 1,
         }
-        if len(summary.strip()) < 2200:
-            print(f"大型更新摘要過短：{len(summary.strip())}/2200 字元。", flush=True)
+        if len(summary.strip()) < 4800:
+            print(f"大型更新摘要過短：{len(summary.strip())}/4800 字元。", flush=True)
             return False
         for heading, minimum in required_bullets.items():
             actual = _section_bullet_count(summary, heading)
@@ -432,6 +432,58 @@ def _build_final_from_inventory(title, inventory, url):
 """
 
 
+def _build_final_section_prompt(title, inventory, url, section):
+    """大型主線分區整合：避免一次總結把後段或次要系統壓縮掉。"""
+    common = f"""你是 Warframe 官方 PC 更新日誌的繁體中文整理編輯。
+你正在整理一篇大型主線更新。下方是全文逐段盤點結果，必須以它為唯一依據。
+{TRADITIONAL_CHINESE_LANGUAGE_RULES}
+
+【公告】
+{title}
+官方原文：{url}
+
+【全文逐段盤點】
+{inventory}
+
+【共同完整性規則】
+- 只整理盤點中確實存在的內容，不推測、不補充外部知識。
+- 不可只挑最重要或最前面的段落；必須檢查第 1 段到最後 1 段。
+- 保留所有可辨識的名稱、數字、百分比、倍率、持續時間、成本、解鎖條件、適用範圍、取得方式與例外。
+- 不要把不同區域、任務、集團、裝備、系統或修正合併成「新增多項內容」等空泛句。
+- 以清楚的第一層「- 」條列分開不同主題；每點說明具體內容及玩家需要知道的條件。
+- 不可為了達到條列數或篇幅而捏造內容；若某一類確實沒有資料，明確寫「- 本次沒有相關更新。」
+- 只輸出指定區塊，不要輸出其他區塊、開場白、分析或結語。
+"""
+    specs = {
+        "summary": """【本次只生成：📌 重點摘要】
+- 至少 8 個第一層條列；若盤點中有更多不同的重要主題，應繼續列出，不要硬限制 8 點。
+- 每點需交代具體新增內容、玩法、區域、任務、系統或重要限制，避免只有標題式短句。
+- 優先涵蓋主線任務、新區域／星圖、新玩法、集團與經濟、新裝備、戰鬥系統及重要品質改善。
+- 目標約 1,200～1,800 個中文字元，完整性優先。
+輸出標題必須是：📌 重點摘要""",
+        "changes": """【本次只生成：⚖️ 改動與調整】
+- 至少 12 個第一層條列；不同區域、任務、玩法、集團、貨幣、戰甲、武器、Mod、傷害機制、商店／外觀及其他系統必須分開整理。
+- 每個第一層條列要有具體名稱與說明；重要項目需保留數值、條件、取得方式、解鎖階級、成本及適用範圍。
+- 若某個主題包含多個具體子項目，可在該條下使用子項目補充，但不可用子項目取代不同主題的第一層條列。
+- 不可只整理前半篇，也不可把同一類不同項目濃縮成一條。
+- 目標至少 4,800 個字元；若盤點資訊更多，繼續完整整理。
+輸出標題必須是：⚖️ 改動與調整""",
+        "fixes": """【本次生成以下兩個區塊，且不可缺少其中任何一個】
+🐛 修正的問題
+- 至少 8 個第一層條列；優先保留任務流程、進度、獎勵、崩潰、卡死、效能、連線、戰甲技能、武器、Mod、同伴、介面及可利用漏洞等具體修正。
+- 每項盡量保留「問題情境＋修正結果」；只有純視覺、文字或高度相似的小型修正可以合併。
+- 盤點中有更多重要修正時，不得因條列數或篇幅限制而省略。
+
+🔗 更多資訊
+- 列出原文提及的已知問題、回報討論串、補償代碼及其他重要資訊；沒有就明確寫「- 本次沒有相關更新。」
+- 目標合計至少 1,500 個中文字元，完整性優先。
+輸出必須包含以上兩個標題，順序不可更動。"""
+    }
+    if section not in specs:
+        raise ValueError(f"未知的大型更新摘要區塊：{section}")
+    return common + "\n\n" + specs[section] + "\n"
+
+
 def _repair_prompt(title, source_text, url, previous):
     return f"""請重新整理以下 Warframe 官方更新日誌摘要。上一版未通過完整性檢查。
 必須完整輸出四個區塊，並讓每區至少有一個條列；不可輸出不完整的半成品。
@@ -446,13 +498,13 @@ def _repair_prompt(title, source_text, url, previous):
 【上一版僅供辨認遺漏，不可當作唯一依據】
 {(previous or "")[:8000]}
 
-大型主線更新須比熱修更完整：最終摘要至少 2,600 個中文字元；重點摘要至少 7 點、改動與調整至少 8 個「第一層」條列、修正至少 6 點。涵蓋任務解鎖、新星圖與區域、各任務類型、集團與經濟、戰甲／武器、傷害／Mod／賦能、商店外觀、效能與各類修正。保留名稱、數字、限制及取得方式；Discord 會自動分段，不要刻意壓短。
+大型主線更新須比熱修更完整：最終摘要至少 4,800 個字元；重點摘要至少 7 點、改動與調整至少 8 個「第一層」條列、修正至少 6 點。涵蓋任務解鎖、新星圖與區域、各任務類型、集團與經濟、戰甲／武器、傷害／Mod／賦能、商店外觀、效能與各類修正。保留名稱、數字、限制及取得方式；Discord 會自動分段，不要刻意壓短。
 【特別注意第一層條列數與篇幅】
 - 「⚖️ 改動與調整」不可把多個不同系統／區域／裝備的改動塞進同一個第一層條列，再用子項目代替；每個不同的改動主題都要各自使用以「- 」開頭的第一層條列。
 - 若原文有 8 個以上不同改動主題，必須至少列出 8 個第一層條列；可在每條下方補充子項目，但不能用子項目取代第一層項目。
 - 不可把多個地區、任務、集團、裝備或系統統稱為「新增內容」；應拆成具體且可獨立理解的項目。
-- 摘要不能以剛好達到條列數為目標而過度濃縮；每個要點需保留具體名稱、玩法／機制及必要限制，整體至少 2,600 字元。
-- 請在輸出前自行逐行計算四個區塊的第一層條列數與摘要字數，確認「重點摘要至少 7、改動與調整至少 8、修正至少 6、總長至少 2,600 字元」再輸出。不得為湊數加入原文沒有的內容。
+- 摘要不能以剛好達到條列數為目標而過度濃縮；每個要點需保留具體名稱、玩法／機制及必要限制，整體至少 4,800 字元。
+- 請在輸出前自行逐行計算四個區塊的第一層條列數與摘要字數，確認「重點摘要至少 7、改動與調整至少 8、修正至少 6、總長至少 4,800 字元」再輸出。不得為湊數加入原文沒有的內容。
 
 格式：
 📌 重點摘要
@@ -549,6 +601,9 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
         print(f"Warframe 原文長度：{len(body):,} 字元。", flush=True)
 
         # 英文備援公告即使只有中等長度，也先分段翻譯盤點，避免單次摘要被 MAX_TOKENS 截斷。
+        large_mainline = bool(
+            title and _is_major_update_title(title) and len(body) >= MULTI_PASS_THRESHOLD
+        )
         english_fallback_multipass = source_language == "en" and len(body) > 8000
         use_multipass = len(body) > MULTI_PASS_THRESHOLD or english_fallback_multipass
         if use_multipass:
@@ -584,12 +639,46 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
                 return None
 
             source_for_final = "\n\n".join(results[index] for index in range(1, len(chunks) + 1))
-            final_prompt = _build_final_from_inventory(title, source_for_final, url)
-            print("所有分段盤點完成，開始整合最終懶人包...", flush=True)
-            result, model_used = _summarize_warframe_fast(
-                final_prompt, max_output_tokens=FINAL_OUTPUT_TOKENS
-            )
-            print(f"Warframe 大型改版整合摘要模型：{model_used}", flush=True)
+            if large_mainline:
+                print(
+                    "大型主線啟用三階段分區整合：重點摘要、改動與調整、修正與更多資訊。",
+                    flush=True,
+                )
+                section_specs = (
+                    ("summary", 3000, "📌 重點摘要"),
+                    ("changes", 6500, "⚖️ 改動與調整"),
+                    ("fixes", 5000, "🐛 修正的問題／🔗 更多資訊"),
+                )
+                section_results = {}
+                for section_key, output_tokens, label in section_specs:
+                    section_prompt = _build_final_section_prompt(
+                        title, source_for_final, url, section_key
+                    )
+                    section_text, section_model = _summarize_warframe_fast(
+                        section_prompt, max_output_tokens=output_tokens
+                    )
+                    if not section_text or len(section_text.strip()) < 100:
+                        raise RuntimeError(f"大型主線分區整合失敗：{label}")
+                    section_results[section_key] = section_text.strip()
+                    print(
+                        f"大型主線分區完成：{label}；{len(section_text)} 字元；模型 {section_model}",
+                        flush=True,
+                    )
+                result = "\n\n".join(
+                    section_results[key] for key in ("summary", "changes", "fixes")
+                )
+                print(
+                    f"大型主線分區整合完成：合計 {len(result)} 字元；"
+                    "不再用單次總結壓縮全部盤點內容。",
+                    flush=True,
+                )
+            else:
+                final_prompt = _build_final_from_inventory(title, source_for_final, url)
+                print("所有分段盤點完成，開始整合最終懶人包...", flush=True)
+                result, model_used = _summarize_warframe_fast(
+                    final_prompt, max_output_tokens=FINAL_OUTPUT_TOKENS
+                )
+                print(f"Warframe 大型改版整合摘要模型：{model_used}", flush=True)
         else:
             source_for_final = body
             prompt = build_warframe_prompt(title, body, url)
@@ -632,14 +721,14 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
         # 不降低完整性門檻，也不把不完整摘要送到 Discord。
         if title and _is_major_update_title(title) and len(body) >= MULTI_PASS_THRESHOLD:
             issues = []
-            if len((repaired or "").strip()) < 2200:
+            if len((repaired or "").strip()) < 4800:
                 issues.append(
-                    f"摘要只有 {len((repaired or '').strip())} 字元，至少需要 2,200 字元"
+                    f"摘要只有 {len((repaired or '').strip())} 字元，至少需要 4,800 字元"
                 )
             for heading, minimum in {
-                "📌 重點摘要": 7,
-                "⚖️ 改動與調整": 8,
-                "🐛 修正的問題": 6,
+                "📌 重點摘要": 8,
+                "⚖️ 改動與調整": 12,
+                "🐛 修正的問題": 8,
             }.items():
                 actual = _section_bullet_count(repaired or "", heading)
                 if actual < minimum:
@@ -654,7 +743,7 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
                 "\n【上一輪具體未通過項目】\n- "
                 + "\n- ".join(issues or ["請重新檢查四個區塊、條列數與總字數"])
                 + "\n請直接修正以上問題。尤其「改動與調整」必須拆成至少 8 個以「- 」開頭的第一層條列；"
-                "最終摘要至少 2,600 字元。不要刪減原有正確內容，不要添加原文沒有的資訊。"
+                "最終摘要至少 4,800 字元。不要刪減原有正確內容，不要添加原文沒有的資訊。"
             )
             final_repaired, final_repair_model = _summarize_warframe_fast(
                 final_repair, max_output_tokens=FINAL_OUTPUT_TOKENS
