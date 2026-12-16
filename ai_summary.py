@@ -99,7 +99,7 @@ def _summarize_with_fallback(
                 prompt,
                 max_output_tokens=max_output_tokens,
                 timeout=timeout,
-                retry_delays=(retry_delays if retry_delays is not None else ((0, 4) if model.endswith("-lite") else (0,)),),
+                retry_delays=(retry_delays if retry_delays is not None else ((0, 4) if model.endswith("-lite") else (0,))),
             )
             if finish_reason == "MAX_TOKENS":
                 # 輸出被輸出長度上限腰斬，內容不完整，不能當成正常結果使用。
