@@ -543,7 +543,7 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
             source_for_final = body
             prompt = build_warframe_prompt(title, body, url)
             result, model_used = _summarize_warframe_fast(
-                prompt, max_output_tokens=SINGLE_OUTPUT_TOKENS, max_models=2
+                prompt, max_output_tokens=SINGLE_OUTPUT_TOKENS
             )
             print(f"Warframe 摘要使用模型：{model_used}", flush=True)
 
