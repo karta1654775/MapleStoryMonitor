@@ -189,7 +189,7 @@ jobs:
               remote_seen = []
           merged_seen = list(dict.fromkeys(remote_seen + local_seen))
           Path("warframe_seen.json").write_text(
-              json.dumps(merged_seen, ensure_ascii=False, indent=2) + "\\n",
+              json.dumps(merged_seen, ensure_ascii=False, indent=2) + "\n",
               encoding="utf-8"
           )
 
@@ -206,7 +206,7 @@ jobs:
               merged_failures = dict(local_failures)
               merged_failures.update(remote_failures)
               Path("warframe_failures.json").write_text(
-                  json.dumps(merged_failures, ensure_ascii=False, indent=2) + "\\n",
+                  json.dumps(merged_failures, ensure_ascii=False, indent=2) + "\n",
                   encoding="utf-8"
               )
           PY
