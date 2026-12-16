@@ -131,7 +131,7 @@ jobs:
               ;;
           esac
 
-          if git diff --quiet -- seen.json maple_failures.json; then
+          if [ -z "$(git status --porcelain -- seen.json maple_failures.json)" ]; then
             echo "seen.json 沒有變更，不需要 commit。"
             exit 0
           fi
