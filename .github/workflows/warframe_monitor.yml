@@ -36,6 +36,7 @@ on:
   # 新增 warframe_replay.json 時自動執行一次補發；Seen/一般程式更新不會觸發。
 # [deploy-scan] 部署標記提交執行一次 normal 最新公告掃描；其他 push 僅處理 replay queue。
 # Search fallback is deployed with this scan: search index discovers forum URLs; only validated official forum body is summarized.
+# Search fallback v2: Google SERP is included after Bing RSS and before DuckDuckGo.
   push:
     paths:
       - "warframe_replay.json"
