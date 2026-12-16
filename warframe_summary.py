@@ -181,7 +181,7 @@ def _has_untranslated_english_prose(summary):
         # 但不會因 Brysko、Prime Resurgence、Sentient 等專有名稱而誤判。
         looks_like_english_prose = (
             (len(words) >= 4 and common_words >= 1 and cjk_count < 8)
-            or (len(words) >= 6 and common_words >= 2 and cjk_count < 24)
+            or (len(words) >= 6 and common_words >= 2 and cjk_count < 12)
         )
         if looks_like_english_prose:
             print(f"摘要含有未整理的英文敘述：{raw_line[:120]}", flush=True)
