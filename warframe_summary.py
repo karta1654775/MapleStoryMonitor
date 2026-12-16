@@ -445,11 +445,13 @@ def _repair_prompt(title, source_text, url, previous):
 【上一版僅供辨認遺漏，不可當作唯一依據】
 {(previous or "")[:8000]}
 
-大型主線更新須比熱修更完整：重點摘要至少 7 點、改動與調整至少 8 個「第一層」條列、修正至少 6 點；涵蓋任務解鎖、新星圖與區域、各任務類型、集團與經濟、戰甲／武器、傷害／Mod／賦能、商店外觀、效能與各類修正。保留名稱、數字、限制及取得方式；Discord 會自動分段，不要刻意壓短。
-【特別注意第一層條列數】
+大型主線更新須比熱修更完整：最終摘要至少 2,600 個中文字元；重點摘要至少 7 點、改動與調整至少 8 個「第一層」條列、修正至少 6 點。涵蓋任務解鎖、新星圖與區域、各任務類型、集團與經濟、戰甲／武器、傷害／Mod／賦能、商店外觀、效能與各類修正。保留名稱、數字、限制及取得方式；Discord 會自動分段，不要刻意壓短。
+【特別注意第一層條列數與篇幅】
 - 「⚖️ 改動與調整」不可把多個不同系統／區域／裝備的改動塞進同一個第一層條列，再用子項目代替；每個不同的改動主題都要各自使用以「- 」開頭的第一層條列。
 - 若原文有 8 個以上不同改動主題，必須至少列出 8 個第一層條列；可在每條下方補充子項目，但不能用子項目取代第一層項目。
-- 請在輸出前自行逐行計算四個區塊的第一層條列數，確認「重點摘要至少 7、改動與調整至少 8、修正至少 6」再輸出。不得為湊數加入原文沒有的內容。
+- 不可把多個地區、任務、集團、裝備或系統統稱為「新增內容」；應拆成具體且可獨立理解的項目。
+- 摘要不能以剛好達到條列數為目標而過度濃縮；每個要點需保留具體名稱、玩法／機制及必要限制，整體至少 2,600 字元。
+- 請在輸出前自行逐行計算四個區塊的第一層條列數與摘要字數，確認「重點摘要至少 7、改動與調整至少 8、修正至少 6、總長至少 2,600 字元」再輸出。不得為湊數加入原文沒有的內容。
 
 格式：
 📌 重點摘要
@@ -624,6 +626,50 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
                 flush=True,
             )
             return repaired
+
+        # 大型主線若第一次重整仍未通過，追加一次帶有具體缺失項目的定向修補；
+        # 不降低完整性門檻，也不把不完整摘要送到 Discord。
+        if title and _is_major_update_title(title) and len(body) >= MULTI_PASS_THRESHOLD:
+            issues = []
+            if len((repaired or "").strip()) < 2200:
+                issues.append(
+                    f"摘要只有 {len((repaired or '').strip())} 字元，至少需要 2,200 字元"
+                )
+            for heading, minimum in {
+                "📌 重點摘要": 7,
+                "⚖️ 改動與調整": 8,
+                "🐛 修正的問題": 6,
+            }.items():
+                actual = _section_bullet_count(repaired or "", heading)
+                if actual < minimum:
+                    issues.append(f"{heading} 只有 {actual} 個第一層條列，至少需要 {minimum} 個")
+            print(
+                "大型主線第一次重整仍未通過，啟動最後一次定向修補："
+                + "；".join(issues or ["格式或其他完整性條件未通過"]),
+                flush=True,
+            )
+            final_repair = _repair_prompt(title, source_for_final, url, repaired)
+            final_repair += (
+                "\n【上一輪具體未通過項目】\n- "
+                + "\n- ".join(issues or ["請重新檢查四個區塊、條列數與總字數"])
+                + "\n請直接修正以上問題。尤其「改動與調整」必須拆成至少 8 個以「- 」開頭的第一層條列；"
+                "最終摘要至少 2,600 字元。不要刪減原有正確內容，不要添加原文沒有的資訊。"
+            )
+            final_repaired, final_repair_model = _summarize_warframe_fast(
+                final_repair, max_output_tokens=FINAL_OUTPUT_TOKENS
+            )
+            print(f"Warframe 最後定向修補模型：{final_repair_model}", flush=True)
+            if source_language == "en":
+                final_repaired = normalize_warframe_summary_language(final_repaired)
+            if _validate_warframe_summary(
+                final_repaired, title=title, source_length=len(body)
+            ):
+                print(
+                    f"Warframe 最後定向修補通過完整性檢查：{len(final_repaired)} 字元；"
+                    f"總耗時 {time.monotonic() - started:.1f} 秒。",
+                    flush=True,
+                )
+                return final_repaired
 
         print(
             f"Warframe 摘要仍未通過完整性檢查，暫不發送；"
