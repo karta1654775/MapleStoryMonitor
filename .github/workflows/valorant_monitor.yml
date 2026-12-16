@@ -2,6 +2,13 @@ name: VALORANT 公告監控
 run-name: VALORANT 公告監控 [mode=${{ inputs.mode || 'normal' }}]
 
 on:
+  push:
+    paths:
+      - "valorant_monitor.py"
+      - "valorant_summary.py"
+      - "ai_summary.py"
+      - "retry_state.py"
+      - ".github/workflows/valorant_monitor.yml"
   workflow_dispatch:
     inputs:
       mode:
@@ -41,7 +48,7 @@ jobs:
       DISCORD_VALORANT_WEBHOOK: ${{ secrets.DISCORD_VALORANT_WEBHOOK }}
       VALORANT_LISTING_URL: https://playvalorant.com/zh-tw/news/tags/patch-notes/
       VALORANT_MAX_NEW_PER_RUN: "1"
-      RUN_MODE: ${{ inputs.mode || 'normal' }}
+      RUN_MODE: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy-scan]') && 'normal' || inputs.mode || 'normal' }}
       TEST_URL: ${{ inputs.test_url }}
 
     steps:
