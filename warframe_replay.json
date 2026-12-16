@@ -1,3 +1,9 @@
 {
-  "items": []
+  "items": [
+    {
+      "url": "https://www.warframe.com/patch-notes/pc/45-0-0/",
+      "source_type": "official_en",
+      "force": true
+    }
+  ]
 }
