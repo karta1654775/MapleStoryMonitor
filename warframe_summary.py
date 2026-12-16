@@ -35,7 +35,7 @@ GEMINI_REQUEST_TIMEOUT = 45
 
 # [deploy-scan] 重跑 45.0.0 驗證較長 5xx 退避；只作用於 Warframe 分段摘要。
 # [deploy-scan] 再驗證大型主線改動區塊的第一層條列完整性。
-# [deploy-scan] 最後一次定向修補測試：只針對 Warframe 大型主線摘要。
+# [deploy-scan] 修復大型主線分區整合遇到 503 時重試次數不足；只作用於 Warframe。
 # Warframe 單次大型公告的分段摘要會重複呼叫同一組模型。
 # 記住本次 Workflow 已成功的模型，後續分段直接從該模型開始，避免反覆掃描已耗盡額度的前序模型。
 _WARFRAME_PREFERRED_MODEL = None
@@ -526,7 +526,9 @@ def _repair_prompt(title, source_text, url, previous):
 def _summarize_warframe_fast(prompt, max_output_tokens, max_models=None, tools=None):
     """Warframe 專用呼叫；對暫時性 5xx 重試，額度錯誤仍立即交由模型備援處理。"""
     global _WARFRAME_PREFERRED_MODEL
-    retry_delays = (8, 16, 32, 60)
+    # 大型主線分區整合可能在高負載時連續遇到 503；延長退避窗口。
+    # 只重試明確的暫時性 5xx，不重試每日額度耗盡或其他永久錯誤。
+    retry_delays = (8, 16, 32, 60, 90, 120)
     for attempt in range(len(retry_delays) + 1):
         try:
             result, model_used = _summarize_with_fallback(
@@ -544,7 +546,7 @@ def _summarize_warframe_fast(prompt, max_output_tokens, max_models=None, tools=N
         except Exception as error:
             message = str(error)
             transient_5xx = bool(
-                re.search(r"Gemini HTTP 5(?:00|02|03|04)", message)
+                re.search(r"(?:Gemini\\s+)?HTTP\\s+(?:500|502|503|504)\\b", message, re.IGNORECASE)
             )
             if not transient_5xx or attempt >= len(retry_delays):
                 raise
