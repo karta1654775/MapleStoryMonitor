@@ -80,7 +80,7 @@ jobs:
       - name: 儲存 lol_seen.json
         shell: bash
         run: |
-          if git diff --quiet -- lol_seen.json; then
+          if git diff --quiet -- lol_seen.json lol_failures.json; then
             echo "lol_seen.json 沒有變更，不需要 commit。"
             exit 0
           fi
@@ -88,5 +88,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add lol_seen.json
+          if [ -f lol_failures.json ]; then git add lol_failures.json; fi
           git commit -m "chore: update LoL seen state"
           git push
