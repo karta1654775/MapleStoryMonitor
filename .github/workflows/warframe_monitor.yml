@@ -155,7 +155,87 @@ jobs:
           fi
           git commit -m "chore: update Warframe seen and replay state"
 
-          # 其他遊戲的 workflow 可能同時更新 main；先 rebase 最新 main 再推送。
+          # 其他遊戲的 workflow 可能同時更新 main。同步時若狀態檔衝突：
+          # - seen：合併雙方紀錄，避免遺失已成功發送的公告。
+          # - replay：以遠端佇列為準，避免舊 run 將已清除的 force replay 加回去。
+          # - failures：合併雙方紀錄；遠端同 key 優先。
+          resolve_state_conflicts() {
+            python - <<'PY'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          def git_text(rev, path):
+              result = subprocess.run(
+                  ["git", "show", f"{rev}:{path}"],
+                  capture_output=True, text=True
+              )
+              return result.stdout if result.returncode == 0 else None
+
+          def load_json(raw, fallback):
+              if raw is None:
+                  return fallback
+              try:
+                  return json.loads(raw)
+              except Exception:
+                  return fallback
+
+          # REBASE_HEAD 是正在重播的本地狀態提交；origin/main 是最新遠端狀態。
+          local_seen = load_json(git_text("REBASE_HEAD", "warframe_seen.json"), [])
+          remote_seen = load_json(git_text("origin/main", "warframe_seen.json"), [])
+          if not isinstance(local_seen, list):
+              local_seen = []
+          if not isinstance(remote_seen, list):
+              remote_seen = []
+          merged_seen = list(dict.fromkeys(remote_seen + local_seen))
+          Path("warframe_seen.json").write_text(
+              json.dumps(merged_seen, ensure_ascii=False, indent=2) + "\\n",
+              encoding="utf-8"
+          )
+
+          # replay queue 必須以遠端最新版本為準，防止舊 run 復活已刪除的補發項目。
+          remote_replay = git_text("origin/main", "warframe_replay.json")
+          if remote_replay is None:
+              Path("warframe_replay.json").unlink(missing_ok=True)
+          else:
+              Path("warframe_replay.json").write_text(remote_replay, encoding="utf-8")
+
+          local_failures = load_json(git_text("REBASE_HEAD", "warframe_failures.json"), {})
+          remote_failures = load_json(git_text("origin/main", "warframe_failures.json"), {})
+          if isinstance(local_failures, dict) and isinstance(remote_failures, dict):
+              merged_failures = dict(local_failures)
+              merged_failures.update(remote_failures)
+              Path("warframe_failures.json").write_text(
+                  json.dumps(merged_failures, ensure_ascii=False, indent=2) + "\\n",
+                  encoding="utf-8"
+              )
+          PY
+            git add warframe_seen.json
+            if [ -f warframe_replay.json ]; then git add warframe_replay.json; else git rm --cached --ignore-unmatch warframe_replay.json || true; fi
+            if [ -f warframe_failures.json ]; then git add warframe_failures.json; else git rm --cached --ignore-unmatch warframe_failures.json || true; fi
+            GIT_EDITOR=true git -c core.editor=true rebase --continue
+          }
+
           git fetch origin main
-          git rebase origin/main
-          git push
+          if ! git rebase origin/main; then
+            echo "偵測到狀態檔同步衝突，套用 Warframe 狀態合併規則。"
+            resolve_state_conflicts
+          fi
+
+          # push 期間若遠端又有新提交，最多重新同步 3 次。
+          pushed=false
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              pushed=true
+              break
+            fi
+            echo "Push 遇到遠端新提交（第 ${attempt}/3 次），重新同步。"
+            git fetch origin main
+            if ! git rebase origin/main; then
+              resolve_state_conflicts
+            fi
+          done
+          if [ "$pushed" != true ]; then
+            echo "三次同步後仍無法推送 Warframe 狀態。"
+            exit 1
+          fi
