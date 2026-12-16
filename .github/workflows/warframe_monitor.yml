@@ -38,6 +38,7 @@ on:
 # Search fallback: Bing RSS, Google SERP and DuckDuckGo may discover official forum URLs;
 # candidates are never used as announcement content and every topic body must pass source validation.
 # Gemini Google Search Grounding is intentionally not used (Free Tier returns HTTP 429).
+# If all source discovery methods fail, fail closed and let retry/watchdog handle the next scan.
   push:
     paths:
       - "warframe_replay.json"
