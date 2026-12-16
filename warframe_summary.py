@@ -524,20 +524,37 @@ def _repair_prompt(title, source_text, url, previous):
 
 
 def _summarize_warframe_fast(prompt, max_output_tokens, max_models=None, tools=None):
-    """Warframe 專用呼叫：沿用本次執行已成功的模型起點，必要時才繼續往後備援。"""
+    """Warframe 專用呼叫；對暫時性 5xx 重試，額度錯誤仍立即交由模型備援處理。"""
     global _WARFRAME_PREFERRED_MODEL
-    result, model_used = _summarize_with_fallback(
-        prompt,
-        max_output_tokens=max_output_tokens,
-        max_models=max_models,
-        timeout=GEMINI_REQUEST_TIMEOUT,
-        tools=tools,
-        start_from_model=_WARFRAME_PREFERRED_MODEL,
-    )
-    # 只有成功取得有效摘要才更新；若目前模型失敗，fallback 仍可向後尋找可用模型。
-    if model_used:
-        _WARFRAME_PREFERRED_MODEL = model_used
-    return result, model_used
+    retry_delays = (8, 16, 32, 60)
+    for attempt in range(len(retry_delays) + 1):
+        try:
+            result, model_used = _summarize_with_fallback(
+                prompt,
+                max_output_tokens=max_output_tokens,
+                max_models=max_models,
+                timeout=GEMINI_REQUEST_TIMEOUT,
+                tools=tools,
+                start_from_model=_WARFRAME_PREFERRED_MODEL,
+            )
+            # 只有成功取得有效摘要才更新模型起點。
+            if model_used:
+                _WARFRAME_PREFERRED_MODEL = model_used
+            return result, model_used
+        except Exception as error:
+            message = str(error)
+            transient_5xx = bool(
+                re.search(r"Gemini HTTP 5(?:00|02|03|04)", message)
+            )
+            if not transient_5xx or attempt >= len(retry_delays):
+                raise
+            wait_seconds = retry_delays[attempt]
+            print(
+                "Warframe 摘要整合遇到 Gemini 暫時性 5xx；"
+                f"{wait_seconds} 秒後重試（第 {attempt + 2}/{len(retry_delays) + 1} 次）。",
+                flush=True,
+            )
+            time.sleep(wait_seconds)
 
 
 def _inventory_one_chunk(title, url, chunk, index, total, max_output_tokens=CHUNK_OUTPUT_TOKENS):
