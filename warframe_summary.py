@@ -666,7 +666,7 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
                 section_specs = (
                     ("summary", 3000, "📌 重點摘要"),
                     ("changes", 6500, "⚖️ 改動與調整"),
-                    ("fixes", 5000, "🐛 修正的問題／🔗 更多資訊"),
+                    ("fixes", 7600, "🐛 修正的問題／🔗 更多資訊"),
                 )
                 section_results = {}
                 for section_key, output_tokens, label in section_specs:
@@ -722,7 +722,7 @@ def summarize_warframe(title, body, url, source_language="zh-TW"):
                     targeted_text, targeted_model = _summarize_warframe_fast(
                         targeted_prompt,
                         max_output_tokens=3000 if section_key == "summary" else (
-                            6500 if section_key == "changes" else 5000
+                            6500 if section_key == "changes" else 7600
                         ),
                     )
                     targeted_count = _section_bullet_count(targeted_text or "", heading)
