@@ -216,6 +216,7 @@ def run_once():
                     print(f"已達單輪上限 {MAX_NEW_PER_RUN} 篇，本輪提前結束。")
                     break
         except Exception as e:
+            record_failure(url, FAILURE_FILE, e)
             print(f"  處理失敗：{url}\n  原因：{e}")
 
     save_seen(seen)
