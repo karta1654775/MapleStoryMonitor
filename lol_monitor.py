@@ -13,11 +13,13 @@ from bs4 import BeautifulSoup
 
 from lol_summary import summarize_lol
 from discord_sender import send_discord
+from retry_state import is_deferred, record_failure, clear_failure
 
 BASE_URL = "https://www.leagueoflegends.com"
 LISTING_URL = os.getenv("LOL_LISTING_URL") or "https://www.leagueoflegends.com/zh-tw/news/tags/patch-notes/"
 
 SEEN_FILE = "lol_seen.json"
+FAILURE_FILE = "lol_failures.json"
 MAX_NEW_PER_RUN = int(os.getenv("LOL_MAX_NEW_PER_RUN", "3"))
 
 HEADERS = {
@@ -165,23 +167,29 @@ def extract_patch_body(url):
 
 
 def process_one(title, url):
+    if is_deferred(url, FAILURE_FILE):
+        return False
     print(f"  正在開啟：{url}")
     body, image_url = extract_patch_body(url)
     if not body:
-        print("  內文抓取為空，跳過，不標記已讀（下次會重試）。")
+        record_failure(url, FAILURE_FILE, "內文抓取為空")
+        print("  內文抓取為空，跳過，不標記已讀。")
         return False
 
     print("  正在呼叫 Gemini 產生摘要...")
     summary = summarize_lol(title, body, url)
     if not summary:
+        record_failure(url, FAILURE_FILE, "Gemini 摘要失敗")
         print("  Gemini 沒有產生摘要，跳過，不標記已讀。")
         return False
 
     print(f"  摘要產生成功，長度：{len(summary)} 字元")
     if not send_discord("lol", title, summary, url, image_url=image_url):
+        record_failure(url, FAILURE_FILE, "Discord 發送失敗")
         print("  Discord 發送失敗，跳過，不標記已讀。")
         return False
 
+    clear_failure(url, FAILURE_FILE)
     print(f"  已發送：{title}")
     return True
 
