@@ -42,6 +42,7 @@
   "https://www.warframe.com/patch-notes/pc/45-0-0/",
   "https://www.warframe.com/zh-hant/patch-notes/pc/45-0-2/",
   "https://www.warframe.com/zh-hant/patch-notes/pc/45-0-3/",
+  "https://www.warframe.com/zh-hant/patch-notes/pc/45-0-4/",
   "warframe:pc:hotfix:42.0.10",
   "warframe:pc:hotfix:42.0.11",
   "warframe:pc:hotfix:42.0.2",
@@ -68,5 +69,6 @@
   "warframe:pc:hotfix:44.1.2",
   "warframe:pc:hotfix:44.1.3",
   "warframe:pc:hotfix:44.1.4",
-  "warframe:pc:hotfix:45.0.1"
+  "warframe:pc:hotfix:45.0.1",
+  "warframe:pc:hotfix:45.0.4"
 ]
