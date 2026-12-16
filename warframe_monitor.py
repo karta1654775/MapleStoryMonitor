@@ -1130,7 +1130,18 @@ def run_selected_topics(raw_value, manual_summary="", manual_source_basis="", ma
                 success += 1
                 continue
 
-            item = {"title": "", "url": url, "content": ""}
+            selected_host = urlsplit(url).netloc.lower()
+            if selected_host == "www.warframe.com" and re.match(
+                r"^/(?:en/|zh-hant/)?patch-notes/pc/", urlsplit(url).path
+            ):
+                item = {
+                    "title": "",
+                    "url": url,
+                    "content": "",
+                    "source_type": "official_en",
+                }
+            else:
+                item = {"title": "", "url": url, "content": ""}
             # No matching override: attempt to fetch this specific official topic only.
             if _process_topic(item, seen, update_seen=True):
                 success += 1
