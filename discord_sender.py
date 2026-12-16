@@ -182,6 +182,84 @@ def _split_text(text, limit):
     return parts
 
 
+def _split_text_balanced(text, limit):
+    """依原始行順序做近似等長分段，避免最後一則只剩少量尾段。"""
+    text = text or ""
+    if _discord_length(text) <= limit:
+        return [text]
+
+    # Keep explicit blank lines and all source characters; split only overlong lines.
+    lines = []
+    for line in text.split("\\n"):
+        if _discord_length(line) > limit:
+            # Split a long line toward the average size of its required pieces,
+            # rather than filling every earlier message to the hard limit.
+            piece_count = max(2, (_discord_length(line) + limit - 1) // limit)
+            target = max(1, (_discord_length(line) + piece_count - 1) // piece_count)
+            lines.extend(_hard_split(line, target))
+        else:
+            lines.append(line)
+
+    if not lines:
+        return _hard_split(text, limit)
+
+    # Find the minimum number of contiguous messages needed without breaking lines.
+    message_count = 1
+    current_length = 0
+    for line in lines:
+        line_length = _discord_length(line)
+        candidate_length = current_length + (1 if current_length or message_count > 1 else 0) + line_length
+        if current_length and candidate_length > limit:
+            message_count += 1
+            current_length = line_length
+        else:
+            current_length = candidate_length
+
+    # Dynamic programming chooses boundaries that minimize length imbalance.
+    # Prefix sums count one newline after each line; subtract one per segment.
+    prefix = [0]
+    for line in lines:
+        prefix.append(prefix[-1] + _discord_length(line) + 1)
+    total_length = _discord_length(text)
+    target_length = total_length / message_count
+    infinity = float("inf")
+    dp = [[infinity] * (len(lines) + 1) for _ in range(message_count + 1)]
+    previous = [[-1] * (len(lines) + 1) for _ in range(message_count + 1)]
+    dp[0][0] = 0
+
+    for part_index in range(1, message_count + 1):
+        for end in range(part_index, len(lines) + 1):
+            if len(lines) - end < message_count - part_index:
+                continue
+            for start in range(part_index - 1, end):
+                segment_length = prefix[end] - prefix[start] - 1
+                if segment_length > limit:
+                    continue
+                cost = dp[part_index - 1][start] + (segment_length - target_length) ** 2
+                if cost < dp[part_index][end]:
+                    dp[part_index][end] = cost
+                    previous[part_index][end] = start
+
+    if previous[message_count][len(lines)] < 0:
+        # Defensive fallback; the original splitter still preserves every character.
+        return _split_text(text, limit)
+
+    result = []
+    end = len(lines)
+    for part_index in range(message_count, 0, -1):
+        start = previous[part_index][end]
+        result.append("\\n".join(lines[start:end]))
+        end = start
+    result.reverse()
+
+    print(
+        "Warframe 平衡分段："
+        + " / ".join(str(_discord_length(part)) for part in result)
+        + " 字元；保留原始順序與全部文字。"
+    )
+    return result
+
+
 def _post_to_discord(webhook, content, embeds=None):
     length = _discord_length(content)
     if length > DISCORD_CONTENT_LIMIT:
@@ -277,7 +355,11 @@ def send_discord(category, title, summary, url, image_url=None):
         print("Discord 標題或連結過長，無法安全分割訊息。")
         return False
 
-    parts = _split_text(summary, body_limit)
+    parts = (
+        _split_text_balanced(summary, body_limit)
+        if category == "warframe"
+        else _split_text(summary, body_limit)
+    )
     total = len(parts)
     first_embeds = [{"image": {"url": image_url}}] if image_url else None
 
