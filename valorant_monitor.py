@@ -11,10 +11,12 @@ load_dotenv()
 
 from valorant_summary import summarize_valorant
 from discord_sender import send_discord
+from retry_state import is_deferred, record_failure, clear_failure
 
 BASE_URL = "https://playvalorant.com"
 LISTING_URL = os.getenv("VALORANT_LISTING_URL") or "https://playvalorant.com/zh-tw/news/tags/patch-notes/"
 SEEN_FILE = "valorant_seen.json"
+FAILURE_FILE = "valorant_failures.json"
 MAX_NEW_PER_RUN = int(os.getenv("VALORANT_MAX_NEW_PER_RUN", "1"))
 
 HEADERS = {
@@ -163,9 +165,12 @@ def _extract_weapon_reference(english_body):
 
 
 def process_one(title, url, mark_seen=True, seen=None):
+    if is_deferred(url, FAILURE_FILE):
+        return False
     print(f"  開啟：{url}")
     body = extract_patch_body(url, label="繁中官方")
     if not body:
+        record_failure(url, FAILURE_FILE, "正文抓取為空")
         print("  正文抓取為空，跳過，不標記已讀。")
         return False
 
@@ -184,13 +189,16 @@ def process_one(title, url, mark_seen=True, seen=None):
     print("  呼叫 Gemini 產生 VALORANT 懶人包...")
     summary = summarize_valorant(title, body, url, english_weapon_reference=english_weapon_reference)
     if not summary:
+        record_failure(url, FAILURE_FILE, "Gemini 摘要失敗")
         print("  Gemini 沒有產生摘要，跳過，不標記已讀。")
         return False
 
     if not send_discord("valorant", title, summary, url):
+        record_failure(url, FAILURE_FILE, "Discord 發送失敗")
         print("  Discord 發送失敗，跳過，不標記已讀。")
         return False
 
+    clear_failure(url, FAILURE_FILE)
     if mark_seen and seen is not None:
         seen.add(url)
 
